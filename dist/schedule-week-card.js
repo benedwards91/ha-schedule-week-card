@@ -6,7 +6,7 @@
  *
  * Plain web component, no outside libraries.
  */
-const SWC_VERSION = '0.1.4';
+const SWC_VERSION = '0.1.5';
 
 const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
 const DAY_SHORT = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
@@ -157,18 +157,33 @@ class ScheduleWeekCard extends HTMLElement {
     try {
       const ents = this._scheduleEntities();
       const items = [];
+      // A schedule's entity_id comes from its name, so it can't be used as its id.
+      // 1) Scheduler's own list command gives every schedule with its entity_id.
+      let list = null;
+      try { list = await this._hass.callWS({ type: 'scheduler' }); } catch (err) { list = null; }
       for (const e of ents) {
-        const id = e.replace('switch.schedule_', '');
-        try {
-          const it = await this._hass.callWS({ type: 'scheduler/item', schedule_id: id });
-          if (it) { it._entity = e; it._enabled = this._hass.states[e].state !== 'off'; items.push(it); }
-        } catch (err) { /* skip unreadable item */ }
+        let it = Array.isArray(list) ? list.find((x) => x.entity_id === e) : null;
+        if (it && !it.timeslots) it = null;
+        if (!it) {
+          // 2) The schedule_id is the entity's unique_id in the entity registry.
+          let id = null;
+          try { const reg = await this._hass.callWS({ type: 'config/entity_registry/get', entity_id: e }); id = reg && reg.unique_id; } catch (err) { id = null; }
+          // 3) Last resort: older random ids match the entity_id.
+          if (!id) id = e.replace('switch.schedule_', '');
+          try { it = await this._hass.callWS({ type: 'scheduler/item', schedule_id: id }); } catch (err) { it = null; }
+        } else if (Array.isArray(list)) {
+          try { const full = await this._hass.callWS({ type: 'scheduler/item', schedule_id: it.schedule_id }); if (full) it = full; } catch (err) { /* list entry is enough */ }
+        }
+        if (it) { it = Object.assign({}, it); it._entity = e; it._enabled = this._hass.states[e].state !== 'off'; items.push(it); }
       }
+      if (ents.length && !items.length) this._error = 'Could not read the schedules from Scheduler.';
       const dtag = this._config.tag + '-default';
-      this._default = items.find((i) => (i.tags || []).includes(dtag)) || null;
+      const defaults = items.filter((i) => (i.tags || []).includes(dtag));
+      this._default = defaults[0] || null;
+      this._extraDefaults = defaults.slice(1);
       this._items = items.filter((i) => !(i.tags || []).includes(dtag));
       await this._loadHolidays();
-      this._error = '';
+      if (items.length || !ents.length) this._error = '';
     } catch (err) {
       this._error = 'Could not read the schedules: ' + (err && err.message ? err.message : err);
     }
@@ -332,6 +347,7 @@ class ScheduleWeekCard extends HTMLElement {
       tags: [dtag],
     };
     try {
+      for (const x of this._extraDefaults || []) await this._hass.callService('scheduler', 'remove', { entity_id: x._entity });
       if (!weekdays.length) {
         if (this._default) await this._hass.callService('scheduler', 'remove', { entity_id: this._default._entity });
       } else if (this._default) {
@@ -405,7 +421,8 @@ class ScheduleWeekCard extends HTMLElement {
     else if (v === 'today_large') body = this._renderTodayLarge();
     else if (this._screen === 'edit' && this._edit) body = this._renderEdit();
     else body = this._renderList();
-    this.shadowRoot.innerHTML = '<style>' + STYLES + '</style>' + body;
+    const pad = this._config.bottom_space ? '<div style="height:' + (+this._config.bottom_space) + 'px"></div>' : '';
+    this.shadowRoot.innerHTML = '<style>' + STYLES + '</style>' + body + pad;
     this._bind();
   }
 

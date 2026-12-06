@@ -14,16 +14,16 @@ const items={
 window.calls=[];
 function st(id,state,attrs){return {entity_id:id,state,attributes:attrs||{},last_updated:String(Date.now())}}
 function mkStates(){const s={'switch.living_room_plug_xmas_tree':st('switch.living_room_plug_xmas_tree','on',{friendly_name:'Plug - Xmas Tree'}),'binary_sensor.workday_sensor':st('binary_sensor.workday_sensor','off')};
- for(const k in items){s['switch.schedule_'+k]=st('switch.schedule_'+k,items[k].off?'off':'on',{tags:items[k].tags})}return s}
-let n=100;
+ for(const k in items){s[ent(k)]=st(ent(k),items[k].off?'off':'on',{tags:items[k].tags})}return s}
+let n=100;window.names={};function ent(k){return 'switch.schedule_'+(names[k]||k)}function idOf(e){for(const k in items)if(ent(k)===e)return k}
 const hass={themes:{darkMode:location.hash==='#dark'},states:mkStates(),
- callWS:async(m)=>{if(m.type==='scheduler/item'){return JSON.parse(JSON.stringify(items[m.schedule_id]))}throw new Error('bad')},
+ callWS:async(m)=>{if(m.type==='scheduler'){return Object.keys(items).map(k=>Object.assign({entity_id:ent(k)},JSON.parse(JSON.stringify(items[k]))))}if(m.type==='scheduler/item'){if(!items[m.schedule_id])throw new Error('not found');return JSON.parse(JSON.stringify(items[m.schedule_id]))}throw new Error('bad')},
  callService:async(d,s,data,target,notify,ret)=>{calls.push([d,s,data,target]);
   if(d==='workday'){return {response:{'binary_sensor.workday_sensor':{workday:!(data.check_date==='2026-12-25'||new Date(data.check_date).getDay()%6===0)}}}}
-  if(d==='scheduler'&&s==='add'){const id='n'+(n++);items[id]=Object.assign({schedule_id:id},data)}
-  if(d==='scheduler'&&s==='edit'){const id=data.entity_id.replace('switch.schedule_','');Object.assign(items[id],data)}
-  if(d==='scheduler'&&s==='remove'){delete items[data.entity_id.replace('switch.schedule_','')]}
-  if(d==='switch'&&target&&target.entity_id.startsWith('switch.schedule_')){items[target.entity_id.replace('switch.schedule_','')].off=(s==='turn_off')}
+  if(d==='scheduler'&&s==='add'){const id='n'+(n++);items[id]=Object.assign({schedule_id:id},data);names[id]=data.name.toLowerCase().replace(/[^a-z0-9]+/g,'_')}
+  if(d==='scheduler'&&s==='edit'){Object.assign(items[idOf(data.entity_id)],data)}
+  if(d==='scheduler'&&s==='remove'){delete items[idOf(data.entity_id)]}
+  if(d==='switch'&&target&&target.entity_id.startsWith('switch.schedule_')){items[idOf(target.entity_id)].off=(s==='turn_off')}
   push();}};
 function push(){const h=Object.assign({},hass,{states:mkStates()});document.getElementById('c').hass=h;document.getElementById('strip').hass=h;const g=document.getElementById('big');if(g._config)g.hass=h}
 const c=document.getElementById('c');c.setConfig({entity:'switch.living_room_plug_xmas_tree',tag:'xmas-tree',title:'Xmas tree schedule'});

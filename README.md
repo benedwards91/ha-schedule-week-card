@@ -30,6 +30,7 @@ kind: switch                                # switch (default for non-climate) o
 default: "off"                              # state on days without a schedule (heating: eco)
 view: week                                  # week (default), today or today_large
 workday_entity: binary_sensor.workday_sensor # optional
+bottom_space: 90                            # optional: empty space (px) under the card, e.g. above a bottom tab bar
 ```
 
 ## Notes
