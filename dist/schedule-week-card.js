@@ -6,7 +6,7 @@
  *
  * Plain web component, no outside libraries.
  */
-const SWC_VERSION = '0.1.5';
+const SWC_VERSION = '0.1.6';
 
 const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
 const DAY_SHORT = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
@@ -543,7 +543,8 @@ class ScheduleWeekCard extends HTMLElement {
     const nActs = Object.keys(this._states).length;
     return '<ha-card><div class="wrap">'
       + '<div class="head row"><button class="back" data-back="1" aria-label="Back"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6"></path></svg></button>'
-      + '<div><div class="h1">' + esc(this._config.title || this._friendly()) + '</div><div class="sub">' + esc(describeDays(ed.weekdays)) + '</div></div></div>'
+      + '<div style="flex:1;min-width:0"><div class="h1">' + esc(this._config.title || this._friendly()) + '</div><div class="sub">' + esc(describeDays(ed.weekdays)) + '</div></div>'
+      + '<button class="save small" data-save="1">Save</button></div>'
       + '<div class="panel"><span class="ptitle">Days</span><div class="quick">' + quick + '</div><div class="days">' + dayBtns + '</div>'
       + '<span class="foot">Greyed days are in another schedule. Bank holidays follow the weekend plan.</span></div>'
       + '<div class="panel"><span class="ptitle">Day plan · tap a block, drag the edges</span>'
@@ -666,7 +667,7 @@ ha-card{background:var(--swc-sheet,transparent);border:0;box-shadow:none;border-
 .sub{font-size:13px}
 .foot{font-size:12px;padding:0 4px}
 .err{font-size:13px;color:var(--error-color,#A61B1B)}
-.panel{background:var(--card-background-color,#fff);border-radius:18px;padding:14px 16px;display:flex;flex-direction:column;gap:6px}
+.panel{background:var(--swc-panel,color-mix(in srgb,var(--primary-text-color,#1F2328) 7%,transparent));border-radius:18px;padding:14px 16px;display:flex;flex-direction:column;gap:6px}
 .ptitle{font-size:14px;font-weight:600;margin-bottom:4px}
 .wrow{display:flex;align-items:center;gap:10px}
 .wday{width:34px;font-size:12px;font-weight:500;color:var(--secondary-text-color,#5B6270)}
@@ -710,9 +711,9 @@ button:disabled{cursor:default;opacity:.45}
 .handle.drag span{background:var(--primary-color,#1C5FA8)}
 .handle.drag::after{content:attr(data-time);position:absolute;top:-24px;font-size:12px;font-weight:700;background:var(--primary-text-color,#1F2328);color:var(--card-background-color,#fff);padding:2px 6px;border-radius:6px}
 .selbox{border-top:1px solid var(--divider-color,#EEF0F2);padding-top:10px;margin-top:4px;display:flex;flex-direction:column;gap:10px}
-.selrow{display:flex;justify-content:space-between;align-items:center;font-size:14px;gap:8px}
-.seltime{display:flex;align-items:center;gap:4px;color:var(--secondary-text-color,#5B6270)}
-.seltime input{font:inherit;font-size:13px;border:1px solid var(--divider-color,#D5D9DE);border-radius:8px;padding:4px 6px;background:var(--card-background-color,#fff);color:var(--primary-text-color,#1F2328)}
+.selrow{display:flex;justify-content:space-between;align-items:center;font-size:14px;gap:8px;flex-wrap:wrap}
+.seltime{display:flex;align-items:center;gap:6px;color:var(--secondary-text-color,#5B6270);flex:1 1 220px;min-width:0}
+.seltime input{flex:1;min-width:0;width:0;font:inherit;font-size:13px;border:1px solid var(--divider-color,#D5D9DE);border-radius:8px;padding:4px 6px;background:var(--card-background-color,#fff);color:var(--primary-text-color,#1F2328)}
 .acts{display:grid;gap:6px}
 .act{min-height:44px;border:1px solid var(--divider-color,#D5D9DE);border-radius:12px;background:var(--card-background-color,#fff);color:var(--primary-text-color,#1F2328);font-size:13px;font-weight:600}
 .pair{display:flex;gap:8px}
@@ -720,7 +721,8 @@ button:disabled{cursor:default;opacity:.45}
 .bottom{margin-top:4px}
 .del{flex:1;min-height:52px;border:1px solid var(--divider-color,#D5D9DE);border-radius:26px;background:var(--card-background-color,#fff);color:var(--error-color,#A61B1B);font-size:15px;font-weight:600}
 .save{flex:2;min-height:52px;border:0;border-radius:26px;background:var(--primary-text-color,#1F2328);color:var(--card-background-color,#fff);font-size:15px;font-weight:600}
-.back{width:44px;height:44px;border-radius:22px;border:0;background:var(--card-background-color,#fff);color:var(--primary-text-color,#1F2328);display:flex;align-items:center;justify-content:center;padding:0;flex:none}
+.save.small{flex:none;min-height:40px;padding:0 18px;border-radius:20px;font-size:14px}
+.back{width:44px;height:44px;border-radius:22px;border:0;background:var(--swc-panel,color-mix(in srgb,var(--primary-text-color,#1F2328) 7%,transparent));color:var(--primary-text-color,#1F2328);display:flex;align-items:center;justify-content:center;padding:0;flex:none}
 .lbar{position:relative}
 .lsegs{display:flex;height:28px;border-radius:8px;overflow:hidden;font-size:11px;font-weight:600;text-align:center;line-height:28px}
 .today{display:flex;flex-direction:column;gap:6px;padding:4px 14px 8px}
