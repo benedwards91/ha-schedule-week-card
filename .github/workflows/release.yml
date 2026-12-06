@@ -1,0 +1,18 @@
+name: Release
+# Creates a GitHub release for every version tag (v0.1.7, v0.1.8 …),
+# so the Marketplace shows the version number instead of a commit code.
+on:
+  push:
+    tags:
+      - "v*"
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${GITHUB_REF_NAME}" dist/schedule-week-card.js --title "${GITHUB_REF_NAME}" --generate-notes
