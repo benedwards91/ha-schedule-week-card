@@ -6,7 +6,7 @@
  *
  * Plain web component, no outside libraries.
  */
-const SWC_VERSION = '0.1.1';
+const SWC_VERSION = '0.1.2';
 
 const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
 const DAY_SHORT = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
@@ -18,6 +18,16 @@ const PRESET_STATES = {
   comfort: { label: 'Comfort', bg: '#FFE2D6', fg: '#9A3412', strong: '#9A3412' },
   eco: { label: 'Eco', bg: '#DCE8F7', fg: '#174E8A', strong: '#174E8A' },
   frost: { label: 'Frost', bg: '#E6E8EB', fg: '#3F4650', strong: '#3F4650' },
+};
+// Dark-theme versions (used when Home Assistant is in dark mode)
+const PRESET_STATES_DARK = {
+  comfort: { label: 'Comfort', bg: '#7A3A20', fg: '#FFD8C7', strong: '#E8835A' },
+  eco: { label: 'Eco', bg: '#24456B', fg: '#CFE2F8', strong: '#5B9BE0' },
+  frost: { label: 'Frost', bg: '#3D434B', fg: '#DDE1E6', strong: '#8A939E' },
+};
+const SWITCH_STATES_DARK = {
+  on: { label: 'On', bg: '#C9962A', fg: '#1F1400', strong: '#E0A93A' },
+  off: { label: 'Off', bg: '#3D434B', fg: '#DDE1E6', strong: '#8A939E' },
 };
 const SWITCH_STATES = {
   on: { label: 'On', bg: '#F5C04A', fg: '#5C3B00', strong: '#5C3B00' },
@@ -112,6 +122,13 @@ class ScheduleWeekCard extends HTMLElement {
 
   set hass(hass) {
     this._hass = hass;
+    const dark = !!(hass.themes && hass.themes.darkMode);
+    if (dark !== this._dark) {
+      this._dark = dark;
+      const preset = this._config.kind === 'climate_preset';
+      this._states = preset ? (dark ? PRESET_STATES_DARK : PRESET_STATES) : (dark ? SWITCH_STATES_DARK : SWITCH_STATES);
+      this._render();
+    }
     // Reload when any of this tag's schedules change state or appear/disappear.
     const ents = this._scheduleEntities();
     const sig = ents.map((e) => e + '=' + (hass.states[e] && hass.states[e].state) + '@' + (hass.states[e] && hass.states[e].last_updated)).join('|')
@@ -470,7 +487,7 @@ class ScheduleWeekCard extends HTMLElement {
       + '<div class="keys">' + keyLabels + '</div>' + hol + '</div>'
       + '<div class="panel list"><div class="lhead"><span class="caps">Schedules</span>'
       + '<button class="add" data-add="1"' + (full ? ' disabled title="Every day already has a schedule"' : '') + '>+ Add</button></div>' + rows + '</div>'
-      + '<span class="foot">A day switched off stays ' + esc(this._states[this._defaultState].label.toLowerCase()) + ' all day. Tap a schedule to change its days or times.</span>'
+      + '<span class="foot">A day switched off stays ' + (this._config.kind === 'climate_preset' ? 'on ' + esc(this._states[this._defaultState].label) : esc(this._states[this._defaultState].label.toLowerCase())) + ' all day. Tap a schedule to change its days or times.</span>'
       + '</div></ha-card>';
   }
 
@@ -495,7 +512,7 @@ class ScheduleWeekCard extends HTMLElement {
     const segs = blocks.map((b, i) => {
       const st = this._states[b.state];
       const len = b.to - b.from;
-      const txt = len >= 180 ? st.label + ' ' + fmt(b.from) + '–' + fmt(b.to) : (len >= 75 ? st.label : '');
+      const txt = len >= 330 ? st.label + ' ' + fmt(b.from) + '–' + fmt(b.to) : (len >= 100 ? st.label : '');
       return '<button class="seg' + (i === ed.sel ? ' sel' : '') + '" data-seg="' + i + '" style="flex:' + len + ';background:' + st.bg + ';color:' + st.fg + '" aria-label="' + st.label + ' ' + fmt(b.from) + ' to ' + fmt(b.to) + '">' + txt + '</button>';
     }).join('');
     const handles = blocks.slice(0, -1).map((b, k) => '<button class="handle" data-handle="' + k + '" style="left:' + (b.to / 1440 * 100) + '%" aria-label="Drag to change ' + fmt(b.to) + '"><span></span></button>').join('');
@@ -503,7 +520,7 @@ class ScheduleWeekCard extends HTMLElement {
     const acts = Object.keys(this._states).map((k) => {
       const st = this._states[k];
       const on = cur.state === k;
-      return '<button class="act' + (on ? ' sel' : '') + '" data-act="' + k + '" style="' + (on ? 'background:' + st.strong + ';border-color:' + st.strong + ';color:#fff' : '') + '">' + st.label + '</button>';
+      return '<button class="act' + (on ? ' sel' : '') + '" data-act="' + k + '" style="' + (on ? 'background:' + st.strong + ';border-color:' + st.strong + ';color:' + (this._dark ? '#111' : '#fff') : '') + '">' + st.label + '</button>';
     }).join('');
     const nActs = Object.keys(this._states).length;
     return '<ha-card><div class="wrap">'

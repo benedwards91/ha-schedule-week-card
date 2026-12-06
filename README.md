@@ -10,6 +10,7 @@ It sits on top of the [Scheduler component](https://github.com/nielsfaber/schedu
 - **Default for uncovered days:** the card keeps one extra Scheduler schedule (tag `<tag>-default`) that sets the default state on days no switched-on schedule covers. Switching a schedule off from the card applies the default straight away if today is affected.
 - **Today strip** (`view: today`): a thin bar with a "now" marker, for under a button.
 - **Today panel** (`view: today_large`): a taller labelled bar with the day name, which schedule applies and a scale, for a room pop-up.
+- Follows Home Assistant light or dark mode, including the block colours.
 - Designed to sit inside a pop-up: transparent background with white panels (set `--swc-sheet` to give it its own background).
 
 ## Requirements

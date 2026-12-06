@@ -1,0 +1,24 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=390">
+<style>
+body{margin:0;font-family:Inter,system-ui,sans-serif}
+body.light{background:#8A9099;--card-background-color:#fff;--primary-text-color:#1F2328;--secondary-text-color:#5B6270;--primary-color:#1C5FA8;--divider-color:#E3E6EA;--sheet:#F2F3F5}
+body.dark{background:#000;--card-background-color:#1c1c1e;--primary-text-color:#E6E8EB;--secondary-text-color:#9BA3AE;--primary-color:#4C8DDB;--divider-color:#33363b;--error-color:#ff6b6b;--sheet:#111214}
+.sheet{background:var(--sheet);border-radius:28px 28px 0 0;margin-top:20px;padding:8px 4px}
+</style>
+<script src="../dist/schedule-week-card.js"></script></head><body class="light">
+<div class="sheet"><schedule-week-card id="big"></schedule-week-card><schedule-week-card id="c"></schedule-week-card></div>
+<script>
+const dark=location.hash==='#dark'; document.body.className=dark?'dark':'light';
+const E='climate.playroom'; const pm=(p)=>({service:'climate.set_preset_mode',entity_id:E,service_data:{preset_mode:p}});
+const items={
+ a1:{schedule_id:'a1',weekdays:['mon','tue','thu'],tags:['playroom'],timeslots:[{start:'00:00',stop:'06:30',actions:[pm('eco')]},{start:'06:30',stop:'08:30',actions:[pm('comfort')]},{start:'08:30',stop:'16:30',actions:[pm('eco')]},{start:'16:30',stop:'22:00',actions:[pm('comfort')]},{start:'22:00',stop:'00:00',actions:[pm('eco')]}]},
+ b2:{schedule_id:'b2',weekdays:['wed','fri'],tags:['playroom'],timeslots:[{start:'00:00',stop:'07:00',actions:[pm('eco')]},{start:'07:00',stop:'22:00',actions:[pm('comfort')]},{start:'22:00',stop:'00:00',actions:[pm('eco')]}]},
+ c3:{schedule_id:'c3',weekdays:['weekend'],tags:['playroom'],timeslots:[{start:'00:00',stop:'07:30',actions:[pm('frost')]},{start:'07:30',stop:'22:30',actions:[pm('comfort')]},{start:'22:30',stop:'00:00',actions:[pm('eco')]}]},
+};
+window.calls=[];
+function st(id,state,attrs){return {entity_id:id,state,attributes:attrs||{},last_updated:'1'}}
+function mk(){const s={};s[E]=st(E,'heat',{friendly_name:'Playroom',preset_mode:'comfort',preset_temperatures:{comfort_temp:18,eco_temp:16,frost_temp:7}});
+ for(const k in items)s['switch.schedule_'+k]=st('switch.schedule_'+k,'on',{tags:items[k].tags});return s}
+const hass={themes:{darkMode:dark},states:mk(),callWS:async(m)=>JSON.parse(JSON.stringify(items[m.schedule_id])),callService:async(d,s,data)=>{calls.push([d,s,data]);if(d==='workday')return{response:{}}}};
+for(const [id,cfg] of [['big',{view:'today_large'}],['c',{}]]){const el=document.getElementById(id);el.setConfig(Object.assign({entity:E,tag:'playroom',title:'Playroom schedule',default:'eco'},cfg));el.hass=hass}
+</script></body></html>
