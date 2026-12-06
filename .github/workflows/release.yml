@@ -1,10 +1,12 @@
 name: Release
-# Creates a GitHub release for every version tag (v0.1.7, v0.1.8 …),
-# so the Marketplace shows the version number instead of a commit code.
+# When the card's version number (SWC_VERSION in dist/schedule-week-card.js)
+# changes on main, create a GitHub release with that number, so the
+# Marketplace shows "v0.1.7" instead of a commit code.
 on:
   push:
-    tags:
-      - "v*"
+    branches: [main]
+    paths: ["dist/schedule-week-card.js"]
+  workflow_dispatch:
 permissions:
   contents: write
 jobs:
@@ -12,7 +14,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Create release
+      - name: Create release if this version has none yet
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${GITHUB_REF_NAME}" dist/schedule-week-card.js --title "${GITHUB_REF_NAME}" --generate-notes
+        run: |
+          VERSION="v$(grep -oP "SWC_VERSION = '\K[0-9.]+" dist/schedule-week-card.js)"
+          echo "Card version: $VERSION"
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            echo "Release $VERSION already exists"
+          else
+            gh release create "$VERSION" dist/schedule-week-card.js --target "$GITHUB_SHA" --title "$VERSION" --generate-notes
+          fi

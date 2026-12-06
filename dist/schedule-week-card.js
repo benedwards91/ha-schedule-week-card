@@ -770,3 +770,4 @@ if (!customElements.get('schedule-week-card')) {
   });
   console.info('%c SCHEDULE-WEEK-CARD %c ' + SWC_VERSION + ' ', 'background:#1F2328;color:#fff', 'background:#F5C04A;color:#1F2328');
 }
+
