@@ -1,0 +1,37 @@
+# Schedule Week Card
+
+A Home Assistant dashboard card that shows a device's schedules as a **week of coloured bars** and lets you **edit a day plan by dragging the edges between blocks** (15-minute steps). Built for phones.
+
+It sits on top of the [Scheduler component](https://github.com/nielsfaber/scheduler-component): Scheduler stores and runs the schedules, this card is only the screen. If the card is removed, the schedules keep running and can still be edited in the Scheduler card.
+
+- **On/off devices** (switches, lights): blocks are On or Off.
+- **Heating** (`climate` with presets, e.g. Versatile Thermostat): blocks are Comfort, Eco or Frost; the header shows each preset's temperature where the thermostat publishes it (`comfort_temp`, `eco_temp`, `frost_temp`).
+- **Workdays / Weekends + bank holidays** quick picks use Scheduler's `workday` / `weekend`, which follow the [Workday](https://www.home-assistant.io/integrations/workday/) integration.
+- **Default for uncovered days:** the card keeps one extra Scheduler schedule (tag `<tag>-default`) that sets the default state on days no switched-on schedule covers. Switching a schedule off from the card applies the default straight away if today is affected.
+- **Today strip** (`view: today`): a thin bar with a "now" marker, for under a button.
+
+## Requirements
+- Scheduler component (integration) installed and set up.
+- Optional: Workday integration (`binary_sensor.workday_sensor`) for bank holidays.
+
+## Install
+Marketplace (HACS) › ⋮ › Custom repositories › add this repository's URL as **Dashboard** › open **Schedule Week Card** › Download › reload the browser.
+
+## Configuration
+```yaml
+type: custom:schedule-week-card
+entity: switch.living_room_plug_xmas_tree   # the device to schedule
+tag: xmas-tree                              # groups this device's schedules
+title: Xmas tree schedule                   # optional
+kind: switch                                # switch (default for non-climate) or climate_preset
+default: "off"                              # state on days without a schedule (heating: eco)
+view: week                                  # week (default) or today
+workday_entity: binary_sensor.workday_sensor # optional
+```
+
+## Notes
+- One schedule per day per device: days used by another schedule of the same device are greyed out in the editor.
+- Exact times can be typed in the Selected block row.
+- Plain web component, no outside libraries.
+
+MIT licence.
