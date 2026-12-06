@@ -6,7 +6,7 @@
  *
  * Plain web component, no outside libraries.
  */
-const SWC_VERSION = '0.1.2';
+const SWC_VERSION = '0.1.3';
 
 const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
 const DAY_SHORT = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
@@ -14,24 +14,25 @@ const DAY_ABBR = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const DAY_FULL = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 const STEP = 15; // minutes
 
+// Colours (Ben, 6 Dec): heating Frost blue, Eco green, Comfort orange; lights On orange, Off grey.
 const PRESET_STATES = {
-  comfort: { label: 'Comfort', bg: '#FFE2D6', fg: '#9A3412', strong: '#9A3412' },
-  eco: { label: 'Eco', bg: '#DCE8F7', fg: '#174E8A', strong: '#174E8A' },
-  frost: { label: 'Frost', bg: '#E6E8EB', fg: '#3F4650', strong: '#3F4650' },
+  comfort: { label: 'Comfort', bg: '#F28C38', fg: '#2B1400', strong: '#F28C38' },
+  eco: { label: 'Eco', bg: '#3DAA66', fg: '#06240F', strong: '#3DAA66' },
+  frost: { label: 'Frost', bg: '#4A8FE0', fg: '#061C38', strong: '#4A8FE0' },
+};
+const SWITCH_STATES = {
+  on: { label: 'On', bg: '#F28C38', fg: '#2B1400', strong: '#F28C38' },
+  off: { label: 'Off', bg: '#C9CED5', fg: '#22272E', strong: '#9AA2AD' },
 };
 // Dark-theme versions (used when Home Assistant is in dark mode)
 const PRESET_STATES_DARK = {
-  comfort: { label: 'Comfort', bg: '#7A3A20', fg: '#FFD8C7', strong: '#E8835A' },
-  eco: { label: 'Eco', bg: '#24456B', fg: '#CFE2F8', strong: '#5B9BE0' },
-  frost: { label: 'Frost', bg: '#3D434B', fg: '#DDE1E6', strong: '#8A939E' },
+  comfort: { label: 'Comfort', bg: '#E57A2A', fg: '#1E0E00', strong: '#F28C38' },
+  eco: { label: 'Eco', bg: '#2E9A57', fg: '#03190A', strong: '#3DAA66' },
+  frost: { label: 'Frost', bg: '#3B7DD0', fg: '#03142A', strong: '#4A8FE0' },
 };
 const SWITCH_STATES_DARK = {
-  on: { label: 'On', bg: '#C9962A', fg: '#1F1400', strong: '#E0A93A' },
-  off: { label: 'Off', bg: '#3D434B', fg: '#DDE1E6', strong: '#8A939E' },
-};
-const SWITCH_STATES = {
-  on: { label: 'On', bg: '#F5C04A', fg: '#5C3B00', strong: '#5C3B00' },
-  off: { label: 'Off', bg: '#DDE0E4', fg: '#3F4650', strong: '#3F4650' },
+  on: { label: 'On', bg: '#E57A2A', fg: '#1E0E00', strong: '#F28C38' },
+  off: { label: 'Off', bg: '#4A5058', fg: '#E6E8EB', strong: '#6B737D' },
 };
 
 /* ---------- time helpers ---------- */
@@ -512,7 +513,7 @@ class ScheduleWeekCard extends HTMLElement {
     const segs = blocks.map((b, i) => {
       const st = this._states[b.state];
       const len = b.to - b.from;
-      const txt = len >= 330 ? st.label + ' ' + fmt(b.from) + '–' + fmt(b.to) : (len >= 100 ? st.label : '');
+      const txt = '';
       return '<button class="seg' + (i === ed.sel ? ' sel' : '') + '" data-seg="' + i + '" style="flex:' + len + ';background:' + st.bg + ';color:' + st.fg + '" aria-label="' + st.label + ' ' + fmt(b.from) + ' to ' + fmt(b.to) + '">' + txt + '</button>';
     }).join('');
     const handles = blocks.slice(0, -1).map((b, k) => '<button class="handle" data-handle="' + k + '" style="left:' + (b.to / 1440 * 100) + '%" aria-label="Drag to change ' + fmt(b.to) + '"><span></span></button>').join('');
@@ -520,7 +521,7 @@ class ScheduleWeekCard extends HTMLElement {
     const acts = Object.keys(this._states).map((k) => {
       const st = this._states[k];
       const on = cur.state === k;
-      return '<button class="act' + (on ? ' sel' : '') + '" data-act="' + k + '" style="' + (on ? 'background:' + st.strong + ';border-color:' + st.strong + ';color:' + (this._dark ? '#111' : '#fff') : '') + '">' + st.label + '</button>';
+      return '<button class="act' + (on ? ' sel' : '') + '" data-act="' + k + '" style="' + (on ? 'background:' + st.strong + ';border-color:' + st.strong + ';color:' + st.fg : '') + '">' + st.label + '</button>';
     }).join('');
     const nActs = Object.keys(this._states).length;
     return '<ha-card><div class="wrap">'

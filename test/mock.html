@@ -1,11 +1,12 @@
 <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=390">
 <style>body{margin:0;background:#8A9099;font-family:Inter,system-ui,sans-serif;--card-background-color:#fff;--secondary-background-color:#F2F3F5;--primary-text-color:#1F2328;--secondary-text-color:#5B6270;--primary-color:#1C5FA8;--divider-color:#E3E6EA}
-.sheet{background:#F2F3F5;border-radius:28px 28px 0 0;margin-top:40px;padding:8px 4px}
+.sheet{background:var(--sheet,#F2F3F5);border-radius:28px 28px 0 0;margin-top:40px;padding:8px 4px}
 .btn{margin:8px;background:#fff;border-radius:18px;padding:14px;font-weight:600}</style>
 <script src="../dist/schedule-week-card.js"></script></head><body>
 <div class="btn">Xmas Tree (button)<schedule-week-card id="strip"></schedule-week-card></div>
 <div class="sheet"><schedule-week-card id="big"></schedule-week-card><schedule-week-card id="c"></schedule-week-card></div>
 <script>
+if(location.hash==='#dark'){const b=document.body.style;b.setProperty('--card-background-color','#1c1c1e');b.setProperty('--primary-text-color','#E6E8EB');b.setProperty('--secondary-text-color','#9BA3AE');b.setProperty('--primary-color','#4C8DDB');b.setProperty('--divider-color','#33363b');b.setProperty('--sheet','#111214');b.background='#000'}
 const items={
  'aa11':{schedule_id:'aa11',weekdays:['workday'],tags:['xmas-tree'],timeslots:[{start:'16:00:00',stop:'22:30:00',actions:[{service:'switch.turn_on',entity_id:'switch.living_room_plug_xmas_tree'}]}]},
  'bb22':{schedule_id:'bb22',weekdays:['weekend'],tags:['xmas-tree'],timeslots:[{start:'08:00:00',stop:'22:30:00',actions:[{service:'switch.turn_on',entity_id:'switch.living_room_plug_xmas_tree'}]}]},
@@ -15,7 +16,7 @@ function st(id,state,attrs){return {entity_id:id,state,attributes:attrs||{},last
 function mkStates(){const s={'switch.living_room_plug_xmas_tree':st('switch.living_room_plug_xmas_tree','on',{friendly_name:'Plug - Xmas Tree'}),'binary_sensor.workday_sensor':st('binary_sensor.workday_sensor','off')};
  for(const k in items){s['switch.schedule_'+k]=st('switch.schedule_'+k,items[k].off?'off':'on',{tags:items[k].tags})}return s}
 let n=100;
-const hass={states:mkStates(),
+const hass={themes:{darkMode:location.hash==='#dark'},states:mkStates(),
  callWS:async(m)=>{if(m.type==='scheduler/item'){return JSON.parse(JSON.stringify(items[m.schedule_id]))}throw new Error('bad')},
  callService:async(d,s,data,target,notify,ret)=>{calls.push([d,s,data,target]);
   if(d==='workday'){return {response:{'binary_sensor.workday_sensor':{workday:!(data.check_date==='2026-12-25'||new Date(data.check_date).getDay()%6===0)}}}}
