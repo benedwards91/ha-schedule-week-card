@@ -6,7 +6,7 @@
  *
  * Plain web component, no outside libraries.
  */
-const SWC_VERSION = '0.1.3';
+const SWC_VERSION = '0.1.4';
 
 const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
 const DAY_SHORT = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
@@ -439,7 +439,7 @@ class ScheduleWeekCard extends HTMLElement {
     const segs = blocks.map((b) => {
       const st = this._states[b.state];
       const len = b.to - b.from;
-      return '<div style="flex:' + len + ';background:' + st.bg + ';color:' + st.fg + '">' + (len >= 150 ? st.label : '') + '</div>';
+      return '<div style="flex:' + len + ';background:' + st.bg + '" title="' + st.label + ' ' + fmt(b.from) + '–' + fmt(b.to) + '"></div>';
     }).join('');
     const now = this._nowMin();
     return '<ha-card><div class="wrap"><div class="panel">'
