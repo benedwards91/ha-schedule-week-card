@@ -1,10 +1,10 @@
 <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=390">
 <style>body{margin:0;background:#8A9099;font-family:Inter,system-ui,sans-serif;--card-background-color:#fff;--secondary-background-color:#F2F3F5;--primary-text-color:#1F2328;--secondary-text-color:#5B6270;--primary-color:#1C5FA8;--divider-color:#E3E6EA}
-.sheet{background:#fff;border-radius:28px 28px 0 0;margin-top:40px;padding:8px 4px}
+.sheet{background:#F2F3F5;border-radius:28px 28px 0 0;margin-top:40px;padding:8px 4px}
 .btn{margin:8px;background:#fff;border-radius:18px;padding:14px;font-weight:600}</style>
 <script src="../dist/schedule-week-card.js"></script></head><body>
 <div class="btn">Xmas Tree (button)<schedule-week-card id="strip"></schedule-week-card></div>
-<div class="sheet"><schedule-week-card id="c"></schedule-week-card></div>
+<div class="sheet"><schedule-week-card id="big"></schedule-week-card><schedule-week-card id="c"></schedule-week-card></div>
 <script>
 const items={
  'aa11':{schedule_id:'aa11',weekdays:['workday'],tags:['xmas-tree'],timeslots:[{start:'16:00:00',stop:'22:30:00',actions:[{service:'switch.turn_on',entity_id:'switch.living_room_plug_xmas_tree'}]}]},
@@ -24,8 +24,9 @@ const hass={states:mkStates(),
   if(d==='scheduler'&&s==='remove'){delete items[data.entity_id.replace('switch.schedule_','')]}
   if(d==='switch'&&target&&target.entity_id.startsWith('switch.schedule_')){items[target.entity_id.replace('switch.schedule_','')].off=(s==='turn_off')}
   push();}};
-function push(){const h=Object.assign({},hass,{states:mkStates()});document.getElementById('c').hass=h;document.getElementById('strip').hass=h}
+function push(){const h=Object.assign({},hass,{states:mkStates()});document.getElementById('c').hass=h;document.getElementById('strip').hass=h;const g=document.getElementById('big');if(g._config)g.hass=h}
 const c=document.getElementById('c');c.setConfig({entity:'switch.living_room_plug_xmas_tree',tag:'xmas-tree',title:'Xmas tree schedule'});
 const t=document.getElementById('strip');t.setConfig({entity:'switch.living_room_plug_xmas_tree',tag:'xmas-tree',view:'today'});
+const g=document.getElementById('big');g.setConfig({entity:'switch.living_room_plug_xmas_tree',tag:'xmas-tree',view:'today_large'});
 push();
 </script></body></html>

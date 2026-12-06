@@ -9,6 +9,8 @@ It sits on top of the [Scheduler component](https://github.com/nielsfaber/schedu
 - **Workdays / Weekends + bank holidays** quick picks use Scheduler's `workday` / `weekend`, which follow the [Workday](https://www.home-assistant.io/integrations/workday/) integration.
 - **Default for uncovered days:** the card keeps one extra Scheduler schedule (tag `<tag>-default`) that sets the default state on days no switched-on schedule covers. Switching a schedule off from the card applies the default straight away if today is affected.
 - **Today strip** (`view: today`): a thin bar with a "now" marker, for under a button.
+- **Today panel** (`view: today_large`): a taller labelled bar with the day name, which schedule applies and a scale, for a room pop-up.
+- Designed to sit inside a pop-up: transparent background with white panels (set `--swc-sheet` to give it its own background).
 
 ## Requirements
 - Scheduler component (integration) installed and set up.
@@ -25,7 +27,7 @@ tag: xmas-tree                              # groups this device's schedules
 title: Xmas tree schedule                   # optional
 kind: switch                                # switch (default for non-climate) or climate_preset
 default: "off"                              # state on days without a schedule (heating: eco)
-view: week                                  # week (default) or today
+view: week                                  # week (default), today or today_large
 workday_entity: binary_sensor.workday_sensor # optional
 ```
 

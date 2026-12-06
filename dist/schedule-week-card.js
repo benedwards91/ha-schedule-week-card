@@ -6,7 +6,7 @@
  *
  * Plain web component, no outside libraries.
  */
-const SWC_VERSION = '0.1.0';
+const SWC_VERSION = '0.1.1';
 
 const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
 const DAY_SHORT = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
@@ -108,7 +108,7 @@ class ScheduleWeekCard extends HTMLElement {
     this._render();
   }
 
-  getCardSize() { return this._config && this._config.view === 'today' ? 1 : 8; }
+  getCardSize() { const v = this._config && this._config.view; return v === 'today' ? 1 : (v === 'today_large' ? 2 : 8); }
 
   set hass(hass) {
     this._hass = hass;
@@ -280,7 +280,7 @@ class ScheduleWeekCard extends HTMLElement {
   async _delete() {
     const ed = this._edit;
     if (ed.entity) {
-      if (!confirm('Delete this schedule?')) return;
+      if (!ed.confirmDelete) { ed.confirmDelete = true; this._render(); return; }
       try { await this._hass.callService('scheduler', 'remove', { entity_id: ed.entity }); }
       catch (err) { this._toast('Delete failed'); return; }
     }
@@ -384,6 +384,7 @@ class ScheduleWeekCard extends HTMLElement {
     const v = this._config.view;
     let body;
     if (v === 'today') body = this._renderToday();
+    else if (v === 'today_large') body = this._renderTodayLarge();
     else if (this._screen === 'edit' && this._edit) body = this._renderEdit();
     else body = this._renderList();
     this.shadowRoot.innerHTML = '<style>' + STYLES + '</style>' + body;
@@ -412,11 +413,30 @@ class ScheduleWeekCard extends HTMLElement {
       + '<span class="todaytext">Today · ' + esc(this._summary(blocks)) + '</span></div>';
   }
 
+  _renderTodayLarge() {
+    const days = this._weekDates();
+    const t = days.find((x) => x.today);
+    const it = this._itemFor(t.idx, this._holidays[t.iso]);
+    const blocks = it ? this._blocksOf(it) : [{ from: 0, to: 1440, state: this._defaultState }];
+    const segs = blocks.map((b) => {
+      const st = this._states[b.state];
+      const len = b.to - b.from;
+      return '<div style="flex:' + len + ';background:' + st.bg + ';color:' + st.fg + '">' + (len >= 150 ? st.label : '') + '</div>';
+    }).join('');
+    const now = this._nowMin();
+    return '<ha-card><div class="wrap"><div class="panel">'
+      + '<div class="selrow"><b>Today · ' + DAY_FULL[t.idx] + '</b><span class="sub">' + esc(it ? describeDays(it.weekdays) + ' schedule' : 'No schedule · ' + this._states[this._defaultState].label) + '</span></div>'
+      + '<div class="lbar"><div class="lsegs">' + segs + '</div><div class="now" style="left:' + (now / 1440 * 100) + '%"></div></div>'
+      + '<div class="scale abs"><span style="left:0">00</span><span style="left:25%">06</span><span style="left:50%">12</span><span style="left:75%">18</span><span style="right:0">24</span></div>'
+      + '</div></div></ha-card>';
+  }
+
   _headerText() {
     const s = this._hass && this._hass.states[this._config.entity];
     if (this._config.kind === 'climate_preset' && s) {
       const parts = Object.keys(this._states).map((p) => {
-        const t = s.attributes[p + '_temp'];
+        const pt = s.attributes.preset_temperatures || {};
+        const t = pt[p + '_temp'] !== undefined ? pt[p + '_temp'] : s.attributes[p + '_temp'];
         return t !== undefined && t !== null ? this._states[p].label + ' ' + t + '°' : null;
       }).filter(Boolean);
       if (parts.length) return parts.join(' · ');
@@ -497,7 +517,7 @@ class ScheduleWeekCard extends HTMLElement {
       + '<div class="selbox"><div class="selrow"><b>Selected block</b><span class="seltime"><input type="time" step="900" data-from value="' + fmt(cur.from) + '"' + (ed.sel === 0 ? ' disabled' : '') + '>–<input type="time" step="900" data-to value="' + (cur.to >= 1440 ? '23:59' : fmt(cur.to)) + '"' + (ed.sel === blocks.length - 1 ? ' disabled' : '') + '></span></div>'
       + '<div class="acts" style="grid-template-columns:repeat(' + nActs + ',minmax(0,1fr))">' + acts + '</div>'
       + '<div class="pair"><button class="ghost" data-split="1">Split block</button><button class="ghost" data-merge="1">Merge with next</button></div></div></div>'
-      + '<div class="pair bottom"><button class="del" data-del="1">' + (ed.entity ? 'Delete' : 'Cancel') + '</button><button class="save" data-save="1">Save</button></div>'
+      + '<div class="pair bottom"><button class="del" data-del="1">' + (ed.entity ? (ed.confirmDelete ? 'Tap again to delete' : 'Delete') : 'Cancel') + '</button><button class="save" data-save="1">Save</button></div>'
       + '</div></ha-card>';
   }
 
@@ -602,7 +622,7 @@ class ScheduleWeekCard extends HTMLElement {
 const STYLES = `
 :host{display:block}
 ha-card{display:block}
-ha-card{background:var(--card-background-color,#fff);border-radius:var(--ha-card-border-radius,18px);overflow:hidden}
+ha-card{background:var(--swc-sheet,transparent);border:0;box-shadow:none;border-radius:var(--ha-card-border-radius,18px);overflow:hidden}
 .wrap{display:flex;flex-direction:column;gap:12px;padding:12px;font-family:var(--paper-font-body1_-_font-family,inherit);color:var(--primary-text-color,#1F2328)}
 .head{display:flex;flex-direction:column;gap:2px}
 .head.row{flex-direction:row;align-items:center;gap:12px}
@@ -611,7 +631,7 @@ ha-card{background:var(--card-background-color,#fff);border-radius:var(--ha-card
 .sub{font-size:13px}
 .foot{font-size:12px;padding:0 4px}
 .err{font-size:13px;color:var(--error-color,#A61B1B)}
-.panel{background:var(--secondary-background-color,#F2F3F5);border-radius:18px;padding:14px 16px;display:flex;flex-direction:column;gap:6px}
+.panel{background:var(--card-background-color,#fff);border-radius:18px;padding:14px 16px;display:flex;flex-direction:column;gap:6px}
 .ptitle{font-size:14px;font-weight:600;margin-bottom:4px}
 .wrow{display:flex;align-items:center;gap:10px}
 .wday{width:34px;font-size:12px;font-weight:500;color:var(--secondary-text-color,#5B6270)}
@@ -665,7 +685,9 @@ button:disabled{cursor:default;opacity:.45}
 .bottom{margin-top:4px}
 .del{flex:1;min-height:52px;border:1px solid var(--divider-color,#D5D9DE);border-radius:26px;background:var(--card-background-color,#fff);color:var(--error-color,#A61B1B);font-size:15px;font-weight:600}
 .save{flex:2;min-height:52px;border:0;border-radius:26px;background:var(--primary-text-color,#1F2328);color:var(--card-background-color,#fff);font-size:15px;font-weight:600}
-.back{width:44px;height:44px;border-radius:22px;border:0;background:var(--secondary-background-color,#F2F3F5);color:var(--primary-text-color,#1F2328);display:flex;align-items:center;justify-content:center;padding:0;flex:none}
+.back{width:44px;height:44px;border-radius:22px;border:0;background:var(--card-background-color,#fff);color:var(--primary-text-color,#1F2328);display:flex;align-items:center;justify-content:center;padding:0;flex:none}
+.lbar{position:relative}
+.lsegs{display:flex;height:28px;border-radius:8px;overflow:hidden;font-size:11px;font-weight:600;text-align:center;line-height:28px}
 .today{display:flex;flex-direction:column;gap:6px;padding:4px 14px 8px}
 .todaytext{font-size:12px}
 `;
