@@ -6,7 +6,7 @@
  *
  * Plain web component, no outside libraries.
  */
-const SWC_VERSION = '0.1.6';
+const SWC_VERSION = '0.1.7';
 
 const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
 const DAY_SHORT = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
@@ -24,6 +24,8 @@ const SWITCH_STATES = {
   on: { label: 'On', bg: '#F28C38', fg: '#2B1400', strong: '#F28C38' },
   off: { label: 'Off', bg: '#C9CED5', fg: '#22272E', strong: '#9AA2AD' },
 };
+const NONE_STATE = { label: 'No change', bg: 'repeating-linear-gradient(135deg,#D5D9DE 0 4px,#EEF0F2 4px 8px)', fg: '#22272E', strong: '#9AA2AD', none: true };
+const NONE_STATE_DARK = { label: 'No change', bg: 'repeating-linear-gradient(135deg,#3D434B 0 4px,#2C3036 4px 8px)', fg: '#E6E8EB', strong: '#6B737D', none: true };
 // Dark-theme versions (used when Home Assistant is in dark mode)
 const PRESET_STATES_DARK = {
   comfort: { label: 'Comfort', bg: '#E57A2A', fg: '#1E0E00', strong: '#F28C38' },
@@ -110,12 +112,16 @@ class ScheduleWeekCard extends HTMLElement {
   }
 
   setConfig(config) {
+    if (config && config.view === 'spacer') { this._config = Object.assign({}, config); this._states = SWITCH_STATES; this._render(); return; }
     if (!config || !config.entity) throw new Error('Set entity (the device to schedule)');
     if (!config.tag) throw new Error('Set tag (a short name for this device\'s schedules)');
     const kind = config.kind || (config.entity.startsWith('climate.') ? 'climate_preset' : 'switch');
     this._config = Object.assign({ view: 'week', title: '' }, config, { kind });
     this._states = kind === 'climate_preset' ? PRESET_STATES : SWITCH_STATES;
+    if ((config.default || '') === 'none') this._states = Object.assign({}, this._states, { none: NONE_STATE });
+    this._dark = undefined;
     this._defaultState = config.default || (kind === 'climate_preset' ? 'eco' : 'off');
+    this._noneMode = this._defaultState === 'none';
     this._render();
   }
 
@@ -123,11 +129,13 @@ class ScheduleWeekCard extends HTMLElement {
 
   set hass(hass) {
     this._hass = hass;
+    if (this._config && this._config.view === 'spacer') return;
     const dark = !!(hass.themes && hass.themes.darkMode);
     if (dark !== this._dark) {
       this._dark = dark;
       const preset = this._config.kind === 'climate_preset';
       this._states = preset ? (dark ? PRESET_STATES_DARK : PRESET_STATES) : (dark ? SWITCH_STATES_DARK : SWITCH_STATES);
+      if (this._noneMode) this._states = Object.assign({}, this._states, { none: dark ? NONE_STATE_DARK : NONE_STATE });
       this._render();
     }
     // Reload when any of this tag's schedules change state or appear/disappear.
@@ -284,13 +292,14 @@ class ScheduleWeekCard extends HTMLElement {
 
   /* ----- saving ----- */
   _timeslotsFrom(blocks) {
-    return blocks.map((b) => ({ start: toHms(b.from), stop: toHms(b.to), actions: [this._actionFor(b.state)] }));
+    return blocks.filter((b) => b.state !== 'none').map((b) => ({ start: toHms(b.from), stop: toHms(b.to), actions: [this._actionFor(b.state)] }));
   }
 
   async _save() {
     const ed = this._edit;
     const weekdays = this._draftWeekdays();
     if (!weekdays.length) { this._toast('Pick at least one day'); return; }
+    if (!ed.blocks.some((b) => b.state !== 'none')) { this._toast('Add at least one On or Off block'); return; }
     const data = {
       weekdays,
       timeslots: this._timeslotsFrom(ed.blocks),
@@ -334,6 +343,12 @@ class ScheduleWeekCard extends HTMLElement {
   /* Keep the fallback schedule in step: it covers every day no enabled schedule covers. */
   async _afterChange(applyNow) {
     await this._load();
+    if (this._noneMode) {
+      for (const x of [this._default].concat(this._extraDefaults || []).filter(Boolean)) {
+        try { await this._hass.callService('scheduler', 'remove', { entity_id: x._entity }); } catch (err) { /* ignore */ }
+      }
+      return;
+    }
     const covered = new Set();
     for (const i of this._items) if (i._enabled) for (const c of cellsFor(i.weekdays)) covered.add(c);
     const uncovered = new Set([...allCells()].filter((c) => !covered.has(c)));
@@ -416,6 +431,16 @@ class ScheduleWeekCard extends HTMLElement {
   _render() {
     if (!this._config) return;
     const v = this._config.view;
+    if (v === 'spacer') {
+      this.shadowRoot.innerHTML = '<div style="height:' + (+this._config.bottom_space || 90) + 'px"></div>';
+      return;
+    }
+    if ((v === 'today' || v === 'today_large') && this._config.hide_if_empty !== false && !this._items.length) {
+      this.shadowRoot.innerHTML = '';
+      this.style.display = 'none';
+      return;
+    }
+    this.style.display = '';
     let body;
     if (v === 'today') body = this._renderToday();
     else if (v === 'today_large') body = this._renderTodayLarge();
@@ -435,8 +460,8 @@ class ScheduleWeekCard extends HTMLElement {
   }
 
   _summary(blocks) {
-    const on = blocks.filter((b) => b.state !== this._defaultState);
-    if (!on.length) return this._states[this._defaultState].label + ' all day';
+    const on = blocks.filter((b) => b.state !== this._defaultState && b.state !== 'none');
+    if (!on.length) return this._noneMode ? 'No changes' : this._states[this._defaultState].label + ' all day';
     return on.map((b) => this._states[b.state].label + ' ' + fmt(b.from) + '–' + fmt(b.to)).join(', ');
   }
 
@@ -479,6 +504,11 @@ class ScheduleWeekCard extends HTMLElement {
     const now = this._nowMin();
     const blk = this._todayBlocks().find((b) => b.from <= now && now < b.to);
     if (!blk) return '';
+    if (blk.state === 'none') {
+      if (!this._items.length) return 'No schedule';
+      const nxt = this._todayBlocks().find((b) => b.from >= now && b.state !== 'none');
+      return nxt ? 'Next: ' + this._states[nxt.state].label + ' at ' + fmt(nxt.from) : 'Nothing scheduled for the rest of today';
+    }
     return this._states[blk.state].label + (blk.to >= 1440 ? ' for the rest of today' : ' until ' + fmt(blk.to));
   }
 
@@ -505,7 +535,7 @@ class ScheduleWeekCard extends HTMLElement {
       + '<div class="keys">' + keyLabels + '</div>' + hol + '</div>'
       + '<div class="panel list"><div class="lhead"><span class="caps">Schedules</span>'
       + '<button class="add" data-add="1"' + (full ? ' disabled title="Every day already has a schedule"' : '') + '>+ Add</button></div>' + rows + '</div>'
-      + '<span class="foot">A day switched off stays ' + (this._config.kind === 'climate_preset' ? 'on ' + esc(this._states[this._defaultState].label) : esc(this._states[this._defaultState].label.toLowerCase())) + ' all day. Tap a schedule to change its days or times.</span>'
+      + '<span class="foot">' + (this._noneMode ? 'Days without a schedule are left alone.' : 'A day switched off stays ' + (this._config.kind === 'climate_preset' ? 'on ' + esc(this._states[this._defaultState].label) : esc(this._states[this._defaultState].label.toLowerCase())) + ' all day.') + ' Tap a schedule to change its days or times.</span>'
       + '</div></ha-card>';
   }
 
@@ -593,7 +623,7 @@ class ScheduleWeekCard extends HTMLElement {
       const b = ed.blocks[ed.sel];
       if (b.to - b.from < STEP * 2) return;
       const mid = b.from + Math.round((b.to - b.from) / 2 / STEP) * STEP;
-      const other = Object.keys(this._states).find((k) => k !== b.state);
+      const other = b.state === 'none' ? Object.keys(this._states)[0] : Object.keys(this._states).find((k) => k !== b.state && k !== 'none') || Object.keys(this._states).find((k) => k !== b.state);
       ed.blocks.splice(ed.sel, 1, { from: b.from, to: mid, state: b.state }, { from: mid, to: b.to, state: other });
       ed.sel += 1;
       this._render();
@@ -662,6 +692,7 @@ ha-card{background:var(--swc-sheet,transparent);border:0;box-shadow:none;border-
 .wrap{display:flex;flex-direction:column;gap:12px;padding:12px;font-family:var(--paper-font-body1_-_font-family,inherit);color:var(--primary-text-color,#1F2328)}
 .head{display:flex;flex-direction:column;gap:2px}
 .head.row{flex-direction:row;align-items:center;gap:12px}
+.head.row .h1{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .h1{font-size:20px;font-weight:700}
 .sub,.foot,.stimes,.scale,.keys,.todaytext{color:var(--secondary-text-color,#5B6270)}
 .sub{font-size:13px}

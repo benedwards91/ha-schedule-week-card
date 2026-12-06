@@ -9,6 +9,9 @@ It sits on top of the [Scheduler component](https://github.com/nielsfaber/schedu
 - **Workdays / Weekends + bank holidays** quick picks use Scheduler's `workday` / `weekend`, which follow the [Workday](https://www.home-assistant.io/integrations/workday/) integration.
 - **Default for uncovered days:** the card keeps one extra Scheduler schedule (tag `<tag>-default`) that sets the default state on days no switched-on schedule covers. Switching a schedule off from the card applies the default straight away if today is affected.
 - **Today strip** (`view: today`): a thin bar with a "now" marker, for under a button.
+- **Leave days alone** (`default: none`, for lights you mostly control by hand): blocks can be On, Off or **No change** (hatched grey); No change sends nothing, and no default schedule is kept for days without a schedule.
+- The today strip and panel stay hidden until the device has a schedule (`hide_if_empty: false` to always show them).
+- `view: spacer` with `bottom_space` gives an empty block, e.g. at the end of another pop-up so a bottom tab bar doesn't cover it.
 - **Today panel** (`view: today_large`): a taller labelled bar with the day name, which schedule applies and a scale, for a room pop-up.
 - Follows Home Assistant light or dark mode, including the block colours.
 - Designed to sit inside a pop-up: transparent background with white panels (set `--swc-sheet` to give it its own background).
@@ -27,7 +30,7 @@ entity: switch.living_room_plug_xmas_tree   # the device to schedule
 tag: xmas-tree                              # groups this device's schedules
 title: Xmas tree schedule                   # optional
 kind: switch                                # switch (default for non-climate) or climate_preset
-default: "off"                              # state on days without a schedule (heating: eco)
+default: "off"                              # state on days without a schedule (heating: eco; lights left alone: none)
 view: week                                  # week (default), today or today_large
 workday_entity: binary_sensor.workday_sensor # optional
 bottom_space: 90                            # optional: empty space (px) under the card, e.g. above a bottom tab bar
