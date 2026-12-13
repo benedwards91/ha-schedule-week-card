@@ -6,7 +6,7 @@
  *
  * Plain web component, no outside libraries.
  */
-const SWC_VERSION = '0.1.7';
+const SWC_VERSION = '0.2.0';
 
 const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
 const DAY_SHORT = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
@@ -115,12 +115,17 @@ class ScheduleWeekCard extends HTMLElement {
     if (config && config.view === 'spacer') { this._config = Object.assign({}, config); this._states = SWITCH_STATES; this._render(); return; }
     if (!config || !config.entity) throw new Error('Set entity (the device to schedule)');
     if (!config.tag) throw new Error('Set tag (a short name for this device\'s schedules)');
-    const kind = config.kind || (config.entity.startsWith('climate.') ? 'climate_preset' : 'switch');
+    // Kinds: 'switch' (on/off), 'climate_preset' (Comfort/Eco/Frost on a climate entity),
+    // 'select_preset' (Comfort/Eco/Frost written to an input_select – Heating v3 schedule layer;
+    // optional preset_entity = the VT thermostat whose preset temperatures the header shows).
+    const kind = config.kind || (config.entity.startsWith('climate.') ? 'climate_preset'
+      : (config.entity.startsWith('input_select.') ? 'select_preset' : 'switch'));
+    if (!['switch', 'climate_preset', 'select_preset'].includes(kind)) throw new Error('kind must be switch, climate_preset or select_preset');
     this._config = Object.assign({ view: 'week', title: '' }, config, { kind });
-    this._states = kind === 'climate_preset' ? PRESET_STATES : SWITCH_STATES;
+    this._states = kind !== 'switch' ? PRESET_STATES : SWITCH_STATES;
     if ((config.default || '') === 'none') this._states = Object.assign({}, this._states, { none: NONE_STATE });
     this._dark = undefined;
-    this._defaultState = config.default || (kind === 'climate_preset' ? 'eco' : 'off');
+    this._defaultState = config.default || (kind !== 'switch' ? 'eco' : 'off');
     this._noneMode = this._defaultState === 'none';
     this._render();
   }
@@ -133,7 +138,7 @@ class ScheduleWeekCard extends HTMLElement {
     const dark = !!(hass.themes && hass.themes.darkMode);
     if (dark !== this._dark) {
       this._dark = dark;
-      const preset = this._config.kind === 'climate_preset';
+      const preset = this._config.kind !== 'switch';
       this._states = preset ? (dark ? PRESET_STATES_DARK : PRESET_STATES) : (dark ? SWITCH_STATES_DARK : SWITCH_STATES);
       if (this._noneMode) this._states = Object.assign({}, this._states, { none: dark ? NONE_STATE_DARK : NONE_STATE });
       this._render();
@@ -261,6 +266,10 @@ class ScheduleWeekCard extends HTMLElement {
   _stateOfActions(actions) {
     const a = actions[0] || {};
     const svc = a.service || a.action || '';
+    if (this._config.kind === 'select_preset') {
+      const o = (a.service_data && a.service_data.option) || (a.data && a.data.option);
+      return this._states[o] ? o : this._defaultState;
+    }
     if (this._config.kind === 'climate_preset') {
       const p = (a.service_data && a.service_data.preset_mode) || (a.data && a.data.preset_mode);
       return this._states[p] ? p : this._defaultState;
@@ -271,6 +280,9 @@ class ScheduleWeekCard extends HTMLElement {
   _actionFor(state) {
     const e = this._config.entity;
     const domain = e.split('.')[0];
+    if (this._config.kind === 'select_preset') {
+      return { service: 'input_select.select_option', entity_id: e, service_data: { option: state } };
+    }
     if (this._config.kind === 'climate_preset') {
       return { service: 'climate.set_preset_mode', entity_id: e, service_data: { preset_mode: state } };
     }
@@ -492,8 +504,9 @@ class ScheduleWeekCard extends HTMLElement {
   }
 
   _headerText() {
-    const s = this._hass && this._hass.states[this._config.entity];
-    if (this._config.kind === 'climate_preset' && s) {
+    const src = this._config.kind === 'select_preset' ? (this._config.preset_entity || '') : this._config.entity;
+    const s = this._hass && src && this._hass.states[src];
+    if (this._config.kind !== 'switch' && s) {
       const parts = Object.keys(this._states).map((p) => {
         const pt = s.attributes.preset_temperatures || {};
         const t = pt[p + '_temp'] !== undefined ? pt[p + '_temp'] : s.attributes[p + '_temp'];
@@ -535,7 +548,7 @@ class ScheduleWeekCard extends HTMLElement {
       + '<div class="keys">' + keyLabels + '</div>' + hol + '</div>'
       + '<div class="panel list"><div class="lhead"><span class="caps">Schedules</span>'
       + '<button class="add" data-add="1"' + (full ? ' disabled title="Every day already has a schedule"' : '') + '>+ Add</button></div>' + rows + '</div>'
-      + '<span class="foot">' + (this._noneMode ? 'Days without a schedule are left alone.' : 'A day switched off stays ' + (this._config.kind === 'climate_preset' ? 'on ' + esc(this._states[this._defaultState].label) : esc(this._states[this._defaultState].label.toLowerCase())) + ' all day.') + ' Tap a schedule to change its days or times.</span>'
+      + '<span class="foot">' + (this._noneMode ? 'Days without a schedule are left alone.' : 'A day switched off stays ' + (this._config.kind !== 'switch' ? 'on ' + esc(this._states[this._defaultState].label) : esc(this._states[this._defaultState].label.toLowerCase())) + ' all day.') + ' Tap a schedule to change its days or times.</span>'
       + '</div></ha-card>';
   }
 

@@ -29,12 +29,18 @@ type: custom:schedule-week-card
 entity: switch.living_room_plug_xmas_tree   # the device to schedule
 tag: xmas-tree                              # groups this device's schedules
 title: Xmas tree schedule                   # optional
-kind: switch                                # switch (default for non-climate) or climate_preset
+kind: switch                                # switch, climate_preset or select_preset (see below)
+preset_entity: climate.vt_living_room       # select_preset only: thermostat whose preset temperatures the header shows
 default: "off"                              # state on days without a schedule (heating: eco; lights left alone: none)
 view: week                                  # week (default), today or today_large
 workday_entity: binary_sensor.workday_sensor # optional
 bottom_space: 90                            # optional: empty space (px) under the card, e.g. above a bottom tab bar
 ```
+
+## Kinds
+- `switch` (default for non-climate entities): On / Off blocks, saved as `turn_on` / `turn_off`.
+- `climate_preset` (default for `climate.` entities): Comfort / Eco / Frost blocks, saved as `climate.set_preset_mode`.
+- `select_preset` (default for `input_select.` entities, since 0.2.0): Comfort / Eco / Frost blocks saved as `input_select.select_option` with the options `comfort`, `eco`, `frost`. For a "schedule layer" where something else decides what the thermostat finally gets.
 
 ## Notes
 - One schedule per day per device: days used by another schedule of the same device are greyed out in the editor.
