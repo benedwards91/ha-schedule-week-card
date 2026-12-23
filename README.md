@@ -9,6 +9,16 @@ It sits on top of the [Scheduler component](https://github.com/nielsfaber/schedu
 - **Workdays / Weekends + bank holidays** quick picks use Scheduler's `workday` / `weekend`, which follow the [Workday](https://www.home-assistant.io/integrations/workday/) integration.
 - **Default for uncovered days:** the card keeps one extra Scheduler schedule (tag `<tag>-default`) that sets the default state on days no switched-on schedule covers. Switching a schedule off from the card applies the default straight away if today is affected.
 - **Today strip** (`view: today`): a thin bar with a "now" marker, for under a button.
+  - `show_text: false` hides the "Today · …" line (since 0.3.0).
+  - `attached: true` draws only a slim bar inside the bottom edge of the card directly above it (since 0.3.0). The card above needs about 14 px of spare height at the bottom, for example with Bubble Card:
+
+    ```yaml
+    styles: |
+      .bubble-button-card-container { height: 64px !important; border-radius: 26px !important; }
+      .bubble-button-card { height: 50px !important; }
+    ```
+
+    Fine-tune with the CSS variables `--swc-attached-inset` (22px) and `--swc-attached-offset` (8px).
 - **Leave days alone** (`default: none`, for lights you mostly control by hand): blocks can be On, Off or **No change** (hatched grey); No change sends nothing, and no default schedule is kept for days without a schedule.
 - The today strip and panel stay hidden until the device has a schedule (`hide_if_empty: false` to always show them).
 - `view: spacer` with `bottom_space` gives an empty block, e.g. at the end of another pop-up so a bottom tab bar doesn't cover it.

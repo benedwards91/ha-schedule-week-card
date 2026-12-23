@@ -6,7 +6,7 @@
  *
  * Plain web component, no outside libraries.
  */
-const SWC_VERSION = '0.2.0';
+const SWC_VERSION = '0.3.0';
 
 const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
 const DAY_SHORT = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
@@ -127,6 +127,9 @@ class ScheduleWeekCard extends HTMLElement {
     this._dark = undefined;
     this._defaultState = config.default || (kind !== 'switch' ? 'eco' : 'off');
     this._noneMode = this._defaultState === 'none';
+    // Today strip only: `attached` draws just the bar, inside the bottom edge of the card above it.
+    this._attached = this._config.view === 'today' && this._config.attached === true;
+    this.toggleAttribute('attached', this._attached);
     this._render();
   }
 
@@ -481,6 +484,8 @@ class ScheduleWeekCard extends HTMLElement {
 
   _renderToday() {
     const blocks = this._todayBlocks();
+    if (this._attached) return '<div class="att" aria-hidden="true">' + this._bar(blocks, { cls: 'thin', now: this._nowMin() }) + '</div>';
+    if (this._config.show_text === false) return '<div class="today">' + this._bar(blocks, { cls: 'thin', now: this._nowMin() }) + '</div>';
     return '<div class="today">' + this._bar(blocks, { cls: 'thin', now: this._nowMin() })
       + '<span class="todaytext">Today · ' + esc(this._summary(blocks)) + '</span></div>';
   }
@@ -771,6 +776,11 @@ button:disabled{cursor:default;opacity:.45}
 .lsegs{display:flex;height:28px;border-radius:8px;overflow:hidden;font-size:11px;font-weight:600;text-align:center;line-height:28px}
 .today{display:flex;flex-direction:column;gap:6px;padding:4px 14px 8px}
 .todaytext{font-size:12px}
+:host([attached]){position:relative;z-index:1;pointer-events:none}
+.att{position:absolute;left:var(--swc-attached-inset,22px);right:var(--swc-attached-inset,22px);top:calc(-5px - var(--ha-section-grid-row-gap,var(--row-gap,8px)) - var(--swc-attached-offset,8px))}
+.att .bar.thin{height:5px;border-radius:3px}
+.att .bar.thin>div:first-child{border-radius:3px 0 0 3px}.att .bar.thin>div:nth-last-child(2){border-radius:0 3px 3px 0}
+.att .bar.thin>div:only-of-type,.att .bar.thin>div:first-child:nth-last-child(2){border-radius:3px}
 `;
 
 if (!customElements.get('schedule-week-card')) {
