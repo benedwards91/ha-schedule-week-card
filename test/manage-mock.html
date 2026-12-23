@@ -1,0 +1,44 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=390">
+<style>body{margin:0;font-family:Roboto,Inter,system-ui,sans-serif;background:#000;--card-background-color:#1c1c1e;--primary-text-color:#E6E8EB;--secondary-text-color:#9BA3AE;--primary-color:#4C8DDB;--divider-color:#33363b;--error-color:#ff6b6b}</style>
+<script src="../dist/schedule-week-card.js"></script></head><body><schedule-week-card id="c"></schedule-week-card>
+<script>
+// A small stand-in for Scheduler 3.3.9: same services, ids, tags, start_date and edit rules.
+const slug=(s)=>s.toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'');
+const DB={}; window.DB=DB; window.calls=[]; window.runs=[]; let n=0;
+const slots=(room,def,list)=>{const o=[];let t='00:00:00';for(const [a,b,p] of list){if(t!==a)o.push([t,a,def]);o.push([a,b,p]);t=b}if(t!=='00:00:00'||!list.length)o.push([t,'00:00:00',def]);
+ return o.map(([start,stop,p])=>({start,stop,actions:[{service:'input_select.select_option',entity_id:'input_select.heating_'+room+'_scheduled',service_data:{option:p}}]}))};
+function put(d){const id='id'+(++n);let e='switch.schedule_'+slug(d.name),k=1;while(Object.values(DB).some(x=>x.entity_id===e))e='switch.schedule_'+slug(d.name)+'_'+(++k);
+ DB[id]=Object.assign({schedule_id:id,enabled:true,start_date:null,end_date:null,tags:[]},JSON.parse(JSON.stringify(d)),{entity_id:e});ran(DB[id]);return DB[id]}
+function ran(i){if(i.enabled&&!i.start_date)runs.push(i.entity_id)}
+const H=(h)=>h+':00';
+function room(r,title,wd,we,extra){const t=r.replace(/_/g,'-')+'-heating';if(wd)put({name:title+' – Workdays',weekdays:['workday'],tags:[t],timeslots:slots(r,'eco',wd)});
+ if(we)put({name:title+' – Weekends & bank holidays',weekdays:['weekend'],tags:[t],timeslots:slots(r,'eco',we)})}
+room('dining_room','Dining Room heating',[['06:30:00','08:00:00','comfort'],['16:00:00','21:30:00','comfort']],[['07:00:00','22:00:00','comfort']]);
+room('master_bedroom','Master Bedroom heating',[['06:00:00','07:00:00','comfort'],['07:00:00','20:00:00','frost'],['20:00:00','22:00:00','comfort']],[['06:00:00','08:00:00','comfort'],['20:00:00','22:00:00','comfort']]);
+put({name:'Office heating – Workdays',weekdays:['workday'],tags:['office-heating'],timeslots:slots('office','eco',[['07:00:00','16:30:00','comfort']]),enabled:false});
+put({name:'Xmas tree',weekdays:['workday'],tags:['xmas-tree'],timeslots:[{start:'16:00:00',stop:'22:30:00',actions:[{service:'switch.turn_on',entity_id:'switch.x',service_data:{}}]}]});
+runs.length=0;
+window.W={state:'on',attrs:{},groups:[['binary_sensor.person_a_home_days','Sam home',['tue','thu'],1],['binary_sensor.person_b_home_days','Alex home',['fri'],2],['binary_sensor.either_home_days','Either home',['tue','thu','fri'],3]]};let u=0;
+function states(){const s={};const add=(e,state,a)=>s[e]={entity_id:e,state,attributes:a||{},last_updated:String(u)};
+ for(const i of Object.values(DB))add(i.entity_id,i.enabled?'on':'off',{tags:i.tags.slice(),friendly_name:'Scheduler '+i.name});
+ for(const r of ['dining_room','master_bedroom','office'])add('input_select.heating_'+r+'_scheduled','eco',{options:['comfort','eco','frost'],friendly_name:r});
+ add('binary_sensor.workday_sensor',W.state,W.attrs);if(W.groups)for(const [e,n,d,o] of W.groups)add(e,'off',{schedule_days_name:n,weekdays:d,schedule_days_order:o});add('binary_sensor.workday_calendar','on',{});return s}
+const byE=(e)=>{const i=Object.values(DB).find(x=>x.entity_id===e);if(!i)throw new Error('Entity not found: '+e);return i};
+const hol=['2026-12-24','2026-12-25','2026-12-28','2026-12-29','2026-12-30','2026-12-31','2027-01-01'];
+const el=document.getElementById('c');
+window.push=()=>{u++;el.hass=Object.assign({},base,{states:states()})};
+const base={themes:{darkMode:true},entities:{'binary_sensor.workday_calendar':{platform:'workday'}},
+ callWS:async(m)=>{if(m.type==='scheduler')return JSON.parse(JSON.stringify(Object.values(DB)));
+  if(m.type==='call_service'||m.type==='execute_script'){calls.push(['ws',m]);return{response:{}}}throw new Error('no '+m.type)},
+ callService:async(d,s,data,target)=>{calls.push([d,s,data,target]);
+  if(d==='workday'){const x=JSON.stringify([data,target]).match(/\d{4}-\d\d-\d\d/);const e=(target&&target.entity_id)||data.entity_id;const v=!hol.includes(x&&x[0]);return{response:{[e]:{workday:v}}}}
+  await new Promise(r=>setTimeout(r,20));
+  if(d==='scheduler'){data=JSON.parse(JSON.stringify(data));
+   if(s==='add')put(data);
+   if(s==='edit'){const i=byE(data.entity_id);delete data.entity_id;if('name'in data&&data.name!==i.name)throw new Error('name edit re-creates the entity');Object.assign(i,{start_date:null,end_date:null},data);ran(i)}
+   if(s==='remove'){delete DB[byE(data.entity_id).schedule_id]}
+  }
+  if(d==='switch'){const i=byE((target||data).entity_id);const on=s==='turn_on';if(i.enabled!==on){i.enabled=on;ran(i)}}
+  setTimeout(push,60)}};
+el.setConfig({entity:'input_select.heating_dining_room_scheduled',tag:'dining-room-heating',title:'Dining Room heating',kind:'select_preset',default:'eco'});push();
+</script></body></html>

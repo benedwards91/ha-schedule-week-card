@@ -6,7 +6,12 @@ It sits on top of the [Scheduler component](https://github.com/nielsfaber/schedu
 
 - **On/off devices** (switches, lights): blocks are On or Off.
 - **Heating** (`climate` with presets, e.g. Versatile Thermostat): blocks are Comfort, Eco or Frost; the header shows each preset's temperature where the thermostat publishes it (`comfort_temp`, `eco_temp`, `frost_temp`).
-- **Workdays / Weekends + bank holidays** quick picks use Scheduler's `workday` / `weekend`, which follow the [Workday](https://www.home-assistant.io/integrations/workday/) integration.
+- **Names** (since 0.4.0): tap **(rename)** under the title while editing a schedule. Kept in a `name:` tag, so the schedule's entity ID never changes.
+- **Copy from…** (since 0.4.0): copy one schedule, or all of them, from another device of the same kind.
+- **Priority** (since 0.4.0): schedules can share days, and the one higher in the list is used. Move them with the arrows. The card gives each schedule the days and conditions left over by the ones above it, so Scheduler does the switching and the card doesn't need to be open.
+- **Day groups** (since 0.4.0): any binary sensor with a `schedule_days_name` attribute (its label) and a `weekdays` attribute (`['tue', 'thu']`) appears in the days list, for example work-from-home days. It should be on while today is one of its days, and off on bank holidays.
+- **Days off** (`view: days_off`, since 0.4.0): a list of planned dates to add to (today, tomorrow or a range), change or delete, kept in `entities:`, one or more `input_text` helpers with `max: 255` (about 18 bookings each). Dates that have passed are dropped. A template on top of the Workday sensor can then switch those days to the weekend plan.
+- **Workdays / Weekends + bank holidays** in the days list use Scheduler's `workday` / `weekend`, which follow the [Workday](https://www.home-assistant.io/integrations/workday/) integration.
 - **Default for uncovered days:** the card keeps one extra Scheduler schedule (tag `<tag>-default`) that sets the default state on days no switched-on schedule covers. Switching a schedule off from the card applies the default straight away if today is affected.
 - **Today strip** (`view: today`): a thin bar with a "now" marker, for under a button.
   - `show_text: false` hides the "Today · …" line (since 0.3.0).
@@ -28,7 +33,7 @@ It sits on top of the [Scheduler component](https://github.com/nielsfaber/schedu
 
 ## Requirements
 - Scheduler component (integration) installed and set up.
-- Optional: Workday integration (`binary_sensor.workday_sensor`) for bank holidays.
+- Optional: Workday integration (`binary_sensor.workday_sensor`) for bank holidays. If `binary_sensor.workday_sensor` is a template on top of the integration's renamed sensor, the card finds that sensor itself. A `days_off` attribute (`[['2026-12-24', '2027-01-02'], …]`) on the template marks extra days off in the week view (since 0.4.0).
 
 ## Install
 Marketplace (HACS) › ⋮ › Custom repositories › add this repository's URL as **Dashboard** › open **Schedule Week Card** › Download › reload the browser.
@@ -43,7 +48,7 @@ kind: switch                                # switch, climate_preset or select_p
 preset_entity: climate.vt_living_room       # select_preset only: thermostat whose preset temperatures the header shows
 default: "off"                              # state on days without a schedule (heating: eco; lights left alone: none)
 view: week                                  # week (default), today or today_large
-workday_entity: binary_sensor.workday_sensor # optional
+workday_entity: binary_sensor.workday_calendar # optional, found by itself
 bottom_space: 90                            # optional: empty space (px) under the card, e.g. above a bottom tab bar
 ```
 
@@ -53,6 +58,7 @@ bottom_space: 90                            # optional: empty space (px) under t
 - `select_preset` (default for `input_select.` entities, since 0.2.0): Comfort / Eco / Frost blocks saved as `input_select.select_option` with the options `comfort`, `eco`, `frost`. For a "schedule layer" where something else decides what the thermostat finally gets.
 
 ## Notes
+- Schedules saved with 0.4.0 use Scheduler conditions and `days:`/`order:` tags that older versions of the card don't understand. Before renaming `binary_sensor.workday_sensor`, note that Scheduler also renames it inside existing schedules.
 - One schedule per day per device: days used by another schedule of the same device are greyed out in the editor.
 - Exact times can be typed in the Selected block row.
 - Plain web component, no outside libraries.

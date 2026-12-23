@@ -6,7 +6,7 @@
  *
  * Plain web component, no outside libraries.
  */
-const SWC_VERSION = '0.3.0';
+const SWC_VERSION = '0.4.0';
 
 const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
 const DAY_SHORT = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
@@ -55,41 +55,61 @@ function esc(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
-/* ---------- day coverage ----------
- * A "cell" is (day index 0–6, holiday flag). Workday = Mon–Fri non-holiday.
- * Weekend = Sat/Sun plus any holiday (as Scheduler does with Workday).
+/* ---------- days and priority ----------
+ * A schedule's days are one of: ['workday'], ['weekend'], ['daily'], plain days
+ * (['mon','tue']) or one "day group" (['binary_sensor.xxx'], see _groups).
+ *
+ * Schedules may share days: the one higher in the list wins. Scheduler has no idea of
+ * priority, so each schedule is given the days and conditions that are left over by the
+ * ones above it (_plan). They track their conditions, so Scheduler itself moves from one
+ * to the other when the day changes, without this card being open.
+ *
+ * What the card needs to remember is kept in tags, because Scheduler 3.3.9 removes and
+ * re-creates an entity when its name changes:
+ *   name:At home    the schedule's own name
+ *   days:workday    the days chosen on the card
+ *   order:2         its place in the list
  */
-function cellsFor(weekdays) {
-  const cells = new Set();
-  const add = (d, h) => cells.add(d + ':' + h);
-  for (const w of weekdays || []) {
-    if (w === 'daily') { for (let d = 0; d < 7; d++) { add(d, 0); add(d, 1); } }
-    else if (w === 'workday') { for (let d = 0; d < 5; d++) add(d, 0); }
-    else if (w === 'weekend') { for (let d = 0; d < 7; d++) add(d, 1); add(5, 0); add(6, 0); }
-    else { const d = DAYS.indexOf(w); if (d >= 0) { add(d, 0); add(d, 1); } }
-  }
-  return cells;
+const NAME_TAG = 'name:', DAYS_TAG = 'days:', ORDER_TAG = 'order:';
+const OWN_TAGS = [NAME_TAG, DAYS_TAG, ORDER_TAG];
+const WORKDAY = 'binary_sensor.workday_sensor';   // the entity Scheduler itself uses
+function tagValue(item, prefix) { const t = (item.tags || []).find((x) => x.startsWith(prefix)); return t ? t.slice(prefix.length) : ''; }
+function customName(item) { return tagValue(item, NAME_TAG); }
+function daysOf(item) { const t = tagValue(item, DAYS_TAG); return t ? t.split(',') : (item.weekdays || []).slice(); }
+function isGroup(days) { return days.length === 1 && days[0].includes('.'); }
+function plainDays(days) { return days.map((d) => DAYS.indexOf(d)).filter((i) => i >= 0).sort(); }
+/* Order for schedules that have never been moved: the most particular first. */
+function rank(item) {
+  const o = tagValue(item, ORDER_TAG), d = daysOf(item);
+  return o !== '' ? +o : (d[0] === 'daily' || d.length === 7 ? 1003 : d[0] === 'weekend' ? 1002 : d[0] === 'workday' ? 1001 : 1000);
 }
-function allCells() { return cellsFor(['daily']); }
-function sameSet(a, b) { if (a.size !== b.size) return false; for (const x of a) if (!b.has(x)) return false; return true; }
-function cellsToWeekdays(cells) {
-  if (cells.size === 0) return [];
-  if (sameSet(cells, allCells())) return ['daily'];
-  if (sameSet(cells, cellsFor(['workday']))) return ['workday'];
-  if (sameSet(cells, cellsFor(['weekend']))) return ['weekend'];
+
+/* ---------- days off ----------
+ * A list of dates kept in one or more input_text helpers (Home Assistant allows 255
+ * characters in each, about 18 bookings), as "261224-270102 270215": from-until, or a
+ * single day, yymmdd. In the code: [['2026-12-24', '2027-01-02'], …], sorted.
+ */
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+function isoOf(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+function dateOf(iso) { const [y, m, d] = iso.split('-').map(Number); return new Date(y, m - 1, d); }
+function addDays(iso, n) { const d = dateOf(iso); d.setDate(d.getDate() + n); return isoOf(d); }
+function parseDaysOff(text) {
+  const iso = (t) => '20' + t.slice(0, 2) + '-' + t.slice(2, 4) + '-' + t.slice(4, 6);
+  return String(text || '').split(' ').filter((t) => /^\d{6}(-\d{6})?$/.test(t))
+    .map((t) => { const p = t.split('-'); return [iso(p[0]), iso(p[1] || p[0])]; }).sort((a, b) => (a[0] < b[0] ? -1 : 1));
+}
+/* Sort, join dates that overlap or follow on, and drop what has passed. */
+function tidyDaysOff(list, today) {
   const out = [];
-  for (let d = 0; d < 7; d++) if (cells.has(d + ':0') || cells.has(d + ':1')) out.push(DAYS[d]);
+  for (const [f, u] of list.filter((r) => r[1] >= today).map((r) => r.slice()).sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
+    const last = out[out.length - 1];
+    if (last && f <= addDays(last[1], 1)) { if (u > last[1]) last[1] = u; } else out.push([f, u]);
+  }
   return out;
 }
-function describeDays(weekdays) {
-  const w = weekdays || [];
-  if (w.includes('daily') || w.length === 7) return 'Every day';
-  if (w.length === 1 && w[0] === 'workday') return 'Workdays';
-  if (w.length === 1 && w[0] === 'weekend') return 'Weekends + bank holidays';
-  const idx = w.map((x) => DAYS.indexOf(x)).filter((x) => x >= 0).sort();
-  if (idx.join() === '0,1,2,3,4') return 'Mon–Fri';
-  if (idx.join() === '5,6') return 'Sat · Sun';
-  return idx.map((i) => DAY_ABBR[i]).join(' · ') || 'No days';
+function formatDaysOff(list) {
+  const c = (d) => d.slice(2).replace(/-/g, '');
+  return list.map(([f, u]) => (f === u ? c(f) : c(f) + '-' + c(u))).join(' ');
 }
 
 /* ---------- the card ---------- */
@@ -105,6 +125,9 @@ class ScheduleWeekCard extends HTMLElement {
     this._sig = '';
     this._holidays = {};   // 'YYYY-MM-DD' -> true when not a workday
     this._error = '';
+    this._dialog = null;   // { title, html, buttons, input }
+    this._moveTimer = null; // waiting for more taps on the arrows
+    this._sources = null;  // schedules offered by Copy from
   }
 
   static getStubConfig() {
@@ -113,6 +136,12 @@ class ScheduleWeekCard extends HTMLElement {
 
   setConfig(config) {
     if (config && config.view === 'spacer') { this._config = Object.assign({}, config); this._states = SWITCH_STATES; this._render(); return; }
+    if (config && config.view === 'days_off') {
+      const list = [].concat(config.entities || config.entity || []);
+      if (!list.length || !list.every((e) => String(e).startsWith('input_text.'))) throw new Error('view: days_off needs entities: one or more input_text');
+      this._offEntities = list;
+      this._config = Object.assign({}, config); this._states = SWITCH_STATES; this._render(); return;
+    }
     if (!config || !config.entity) throw new Error('Set entity (the device to schedule)');
     if (!config.tag) throw new Error('Set tag (a short name for this device\'s schedules)');
     // Kinds: 'switch' (on/off), 'climate_preset' (Comfort/Eco/Frost on a climate entity),
@@ -138,6 +167,11 @@ class ScheduleWeekCard extends HTMLElement {
   set hass(hass) {
     this._hass = hass;
     if (this._config && this._config.view === 'spacer') return;
+    if (this._config && this._config.view === 'days_off') {
+      const sig = isoOf(new Date()) + '#' + this._offEntities.map((e) => (hass.states[e] ? hass.states[e].state : '?')).join('#');
+      if (sig !== this._sig) { this._sig = sig; if (!this._range) this._render(); }
+      return;
+    }
     const dark = !!(hass.themes && hass.themes.darkMode);
     if (dark !== this._dark) {
       this._dark = dark;
@@ -149,7 +183,9 @@ class ScheduleWeekCard extends HTMLElement {
     // Reload when any of this tag's schedules change state or appear/disappear.
     const ents = this._scheduleEntities();
     const sig = ents.map((e) => e + '=' + (hass.states[e] && hass.states[e].state) + '@' + (hass.states[e] && hass.states[e].last_updated)).join('|')
-      + '#' + (hass.states[this._config.entity] && hass.states[this._config.entity].state);
+      + '#' + (hass.states[this._config.entity] && hass.states[this._config.entity].state)
+      + '#' + (hass.states[WORKDAY] && hass.states[WORKDAY].last_updated)
+      + '#' + this._groups().map((g) => g.id + hass.states[g.id].last_updated).join();
     if (sig !== this._sig) {
       this._sig = sig;
       this._load();
@@ -168,49 +204,117 @@ class ScheduleWeekCard extends HTMLElement {
   }
 
   async _load() {
-    if (!this._hass || this._loading) { this._reloadPending = true; return; }
+    if (!this._hass || this._loading || this._busy || this._moveTimer) { this._reloadPending = true; return; }
     this._loading = true;
     try {
       const ents = this._scheduleEntities();
-      const items = [];
-      // A schedule's entity_id comes from its name, so it can't be used as its id.
-      // 1) Scheduler's own list command gives every schedule with its entity_id.
-      let list = null;
-      try { list = await this._hass.callWS({ type: 'scheduler' }); } catch (err) { list = null; }
-      for (const e of ents) {
-        let it = Array.isArray(list) ? list.find((x) => x.entity_id === e) : null;
-        if (it && !it.timeslots) it = null;
-        if (!it) {
-          // 2) The schedule_id is the entity's unique_id in the entity registry.
-          let id = null;
-          try { const reg = await this._hass.callWS({ type: 'config/entity_registry/get', entity_id: e }); id = reg && reg.unique_id; } catch (err) { id = null; }
-          // 3) Last resort: older random ids match the entity_id.
-          if (!id) id = e.replace('switch.schedule_', '');
-          try { it = await this._hass.callWS({ type: 'scheduler/item', schedule_id: id }); } catch (err) { it = null; }
-        } else if (Array.isArray(list)) {
-          try { const full = await this._hass.callWS({ type: 'scheduler/item', schedule_id: it.schedule_id }); if (full) it = full; } catch (err) { /* list entry is enough */ }
-        }
-        if (it) { it = Object.assign({}, it); it._entity = e; it._enabled = this._hass.states[e].state !== 'off'; items.push(it); }
-      }
+      const items = await this._read(ents);
       if (ents.length && !items.length) this._error = 'Could not read the schedules from Scheduler.';
       const dtag = this._config.tag + '-default';
       const defaults = items.filter((i) => (i.tags || []).includes(dtag));
       this._default = defaults[0] || null;
       this._extraDefaults = defaults.slice(1);
-      this._items = items.filter((i) => !(i.tags || []).includes(dtag));
+      this._items = items.filter((i) => !(i.tags || []).includes(dtag)).sort((a, b) => rank(a) - rank(b));
       await this._loadHolidays();
       if (items.length || !ents.length) this._error = '';
     } catch (err) {
       this._error = 'Could not read the schedules: ' + (err && err.message ? err.message : err);
     }
     this._loading = false;
-    if (this._screen !== 'edit') this._render();
-    if (this._reloadPending) { this._reloadPending = false; this._load(); }
+    if (this._screen === 'list' && !this._dialog) this._render();
+    if (this._reloadPending && !this._busy && !this._moveTimer) { this._reloadPending = false; this._load(); }
+  }
+
+  /* Full Scheduler items for these entities. */
+  async _read(ents) {
+    const items = [];
+    // A schedule's entity_id comes from its name, so it can't be used as its id.
+    // 1) Scheduler's own list command gives every schedule with its entity_id.
+    let list = null;
+    try { list = await this._hass.callWS({ type: 'scheduler' }); } catch (err) { list = null; }
+    for (const e of ents) {
+      if (!this._hass.states[e]) continue;
+      let it = Array.isArray(list) ? list.find((x) => x.entity_id === e) : null;
+      if (it && !it.timeslots) it = null;
+      if (!it) {
+        // 2) The schedule_id is the entity's unique_id in the entity registry.
+        let id = null;
+        try { const reg = await this._hass.callWS({ type: 'config/entity_registry/get', entity_id: e }); id = reg && reg.unique_id; } catch (err) { id = null; }
+        // 3) Last resort: older random ids match the entity_id.
+        if (!id) id = e.replace('switch.schedule_', '');
+        try { it = await this._hass.callWS({ type: 'scheduler/item', schedule_id: id }); } catch (err) { it = null; }
+      }
+      if (it) {
+        it = Object.assign({}, it);
+        it._entity = e;
+        it._enabled = this._hass.states[e].state !== 'off';
+        if (!it.tags) it.tags = this._hass.states[e].attributes.tags || [];
+        items.push(it);
+      }
+    }
+    return items;
+  }
+
+  /* Day groups: binary sensors with a `schedule_days_name` attribute (what the card calls
+     it) and a `weekdays` attribute (['mon', …]), on while today is one of those days.
+     A group counts on workdays only, so holidays and days off keep the weekend plan. */
+  _groups() {
+    const S = (this._hass && this._hass.states) || {};
+    return Object.keys(S).filter((e) => e.startsWith('binary_sensor.') && S[e].attributes.schedule_days_name)
+      .map((e) => ({ id: e, name: S[e].attributes.schedule_days_name, weekdays: S[e].attributes.weekdays || [], sort: S[e].attributes.schedule_days_order || 0 }))
+      .sort((a, b) => a.sort - b.sort || a.name.localeCompare(b.name));
+  }
+
+  _describe(days) {
+    if (isGroup(days)) { const g = this._groups().find((x) => x.id === days[0]); return g ? g.name : 'Unknown days'; }
+    if (days[0] === 'daily' || days.length === 7) return 'Every day';
+    if (days[0] === 'workday') return 'Workdays';
+    if (days[0] === 'weekend') return 'Weekends + bank holidays';
+    const idx = plainDays(days);
+    if (idx.join() === '0,1,2,3,4') return 'Mon–Fri';
+    return idx.map((i) => DAY_ABBR[i]).join(' · ') || 'No days';
+  }
+
+  _label(item) { return customName(item) || this._describe(daysOf(item)); }
+
+  /* Day buttons that belong to these days (for the edit screen). */
+  _dayIdx(days) {
+    if (isGroup(days)) { const g = this._groups().find((x) => x.id === days[0]); return g ? plainDays(g.weekdays) : []; }
+    if (days[0] === 'daily') return [0, 1, 2, 3, 4, 5, 6];
+    if (days[0] === 'workday') return [0, 1, 2, 3, 4];
+    if (days[0] === 'weekend') return [5, 6];
+    return plainDays(days);
+  }
+
+  /* Do these days include this date? d comes from _weekDates(). */
+  _applies(days, d) {
+    const work = d.idx < 5 && !this._isHoliday(d);
+    if (days[0] === 'daily') return true;
+    if (days[0] === 'workday') return work;
+    if (days[0] === 'weekend') return !work;
+    if (isGroup(days)) return work && this._dayIdx(days).includes(d.idx);
+    return days.includes(DAYS[d.idx]);
+  }
+
+  /* The Workday integration's own sensor: it answers check_date. The entity Scheduler
+     reads can be a template on top of it (for example with a "day off" switch). */
+  _workdayEntity() {
+    if (this._config.workday_entity) return this._config.workday_entity;
+    const reg = this._hass.entities || {};
+    return Object.keys(reg).find((e) => reg[e] && reg[e].platform === 'workday' && e.startsWith('binary_sensor.')) || WORKDAY;
+  }
+
+  /* Weekend plan on this date? Bank holidays, plus the sensor's days_off list ([[from, until], …]). */
+  _isHoliday(d) {
+    if (d.idx > 4) return !!this._holidays[d.iso];
+    const w = this._hass && this._hass.states[WORKDAY];
+    const off = (w && w.attributes.days_off) || [];
+    return !!this._holidays[d.iso] || (Array.isArray(off) && off.some((r) => r[0] <= d.iso && d.iso <= r[1]));
   }
 
   async _loadHolidays() {
     // Ask the Workday integration about each day this week (optional).
-    const ent = this._config.workday_entity || 'binary_sensor.workday_sensor';
+    const ent = this._workdayEntity();
     if (!this._hass.states[ent]) return;
     const days = this._weekDates();
     for (const d of days) {
@@ -292,111 +396,302 @@ class ScheduleWeekCard extends HTMLElement {
     return { service: domain + (state === 'on' ? '.turn_on' : '.turn_off'), entity_id: e, service_data: {} };
   }
 
-  /* Which enabled item applies on day index d, holiday flag h */
-  _itemFor(d, h) {
-    const key = d + ':' + (h ? 1 : 0);
-    return this._items.find((i) => i._enabled && cellsFor(i.weekdays).has(key)) || null;
-  }
+  /* The schedule that runs on this date: the first one, from the top, that is on. */
+  _itemFor(d) { return this._items.find((i) => i._enabled && this._applies(daysOf(i), d)) || null; }
 
   _todayBlocks() {
     const days = this._weekDates();
     const t = days.find((x) => x.today);
-    const it = this._itemFor(t.idx, this._holidays[t.iso]);
+    const it = this._itemFor(t);
     return it ? this._blocksOf(it) : [{ from: 0, to: 1440, state: this._defaultState }];
   }
 
   /* ----- saving ----- */
-  _timeslotsFrom(blocks) {
-    return blocks.filter((b) => b.state !== 'none').map((b) => ({ start: toHms(b.from), stop: toHms(b.to), actions: [this._actionFor(b.state)] }));
+  /* Scheduler days and conditions for a schedule, given the days of those above it.
+     never = the ones above always cover it. */
+  _plan(days, above) {
+    const sensor = !!this._hass.states[WORKDAY];
+    let on = DAYS.slice(), never = false;
+    const cond = {};   // entity -> 'on' | 'off'
+    const need = (e, v) => { if (cond[e] && cond[e] !== v) never = true; cond[e] = v; };
+    const work = (v) => { if (sensor) need(WORKDAY, v); if (v === 'on') on = on.filter((d) => DAYS.indexOf(d) < 5); else if (!sensor) on = on.filter((d) => DAYS.indexOf(d) > 4); };
+    if (days[0] === 'workday') work('on');
+    else if (days[0] === 'weekend') work('off');
+    else if (isGroup(days)) { work('on'); need(days[0], 'on'); }
+    else if (days[0] !== 'daily') on = days.slice();
+    for (const a of above) {
+      if (a[0] === 'daily') never = true;
+      else if (a[0] === 'workday') work('off');
+      else if (a[0] === 'weekend') work('on');
+      else if (isGroup(a)) { if (cond[WORKDAY] !== 'off') need(a[0], 'off'); }
+      else on = on.filter((d) => !a.includes(d));
+    }
+    if (!on.length) never = true;
+    const conditions = never
+      ? [{ entity_id: sensor ? WORKDAY : this._config.entity, value: 'never', match_type: 'is' }]
+      : Object.keys(cond).map((e) => ({ entity_id: e, value: cond[e], match_type: 'is' }));
+    return { never, weekdays: on.length ? on : (plainDays(days).length ? days.slice() : DAYS.slice()), conditions };
+  }
+
+  _timeslots(blocks, conditions) {
+    const c = conditions.length ? { conditions, condition_type: 'and', track_conditions: true } : {};
+    return blocks.filter((b) => b.state !== 'none').map((b) => Object.assign({ start: toHms(b.from), stop: toHms(b.to), actions: [this._actionFor(b.state)] }, c));
+  }
+
+  _call(svc, data) { return this._hass.callService('scheduler', svc, data); }
+  _switch(item, on) { return this._hass.callService('switch', on ? 'turn_on' : 'turn_off', {}, { entity_id: item._entity }); }
+  _wait(ms) { return new Promise((r) => setTimeout(r, ms)); }
+
+  /* Is what Scheduler holds already what we want? */
+  _same(item, data) {
+    const key = (o) => JSON.stringify([o.weekdays.slice().sort(), (o.tags || []).slice().sort(), (o.timeslots || []).map((t) => [toMin(t.start), t.stop ? toMin(t.stop) : null, this._stateOfActions(t.actions || []),
+      (t.conditions || []).map((c) => c.entity_id + c.match_type + c.value).sort(), (t.conditions || []).length ? !!t.track_conditions : false])]);
+    return key(item) === key(data);
+  }
+
+  /* Bring Scheduler in line with this._items (their order, days, names and blocks).
+     Only what differs is changed. An item without _entity is added. */
+  async _sync() {
+    const above = [], add = [];
+    for (const [n, i] of this._items.entries()) {
+      const days = i._days || daysOf(i), name = i._name !== undefined ? i._name : customName(i);
+      const plan = this._plan(days, above);
+      if (i._enabled) above.push(days);
+      const other = (i.tags || []).filter((t) => t !== this._config.tag && !OWN_TAGS.some((o) => t.startsWith(o)) && !t.startsWith('paused:'));
+      const data = {
+        weekdays: plan.weekdays,
+        timeslots: this._timeslots(i._blocks || this._blocksOf(i), plan.conditions),
+        tags: [this._config.tag, DAYS_TAG + days.join(','), ORDER_TAG + n].concat(name ? [NAME_TAG + name] : [], other),
+      };
+      if (!i._entity) add.push([i, Object.assign({ repeat_type: 'repeat', name: this._newName(name || this._describe(days)) }, data)]);
+      else if (!this._same(i, data)) await this._call('edit', Object.assign({ entity_id: i._entity }, data));
+    }
+    for (const [i, data] of add) {
+      if (i._enabled) await this._call('add', data); else await this._addOff(data);
+      await this._wait(150);
+    }
+    await this._syncDefault(above);
+  }
+
+  /* The fallback: runs the default state on every day that no schedule covers. */
+  async _syncDefault(above) {
+    const plan = this._plan(['daily'], above);
+    const spare = (this._extraDefaults || []).concat(plan.never || this._noneMode ? [this._default] : []).filter(Boolean);
+    for (const x of spare) await this._call('remove', { entity_id: x._entity });
+    if (plan.never || this._noneMode) return;
+    const data = {
+      weekdays: plan.weekdays,
+      timeslots: this._timeslots([{ from: 0, to: 1440, state: this._defaultState }], plan.conditions),
+      tags: [this._config.tag + '-default'],
+    };
+    if (!this._default) await this._call('add', Object.assign({ repeat_type: 'repeat', name: (this._config.title || this._friendly()) + ' – default (' + this._states[this._defaultState].label + ')' }, data));
+    else {
+      if (!this._same(this._default, data)) await this._call('edit', Object.assign({ entity_id: this._default._entity }, data));
+      if (!this._default._enabled) await this._switch(this._default, true);
+    }
+  }
+
+  /* Add a schedule switched off, without it running first: a start date a month ahead
+     keeps it asleep until it is off. The edit clears that date. */
+  async _addOff(data) {
+    const before = new Set(Object.keys(this._hass.states).filter((e) => e.startsWith('switch.schedule_')));
+    const d = new Date(); d.setDate(d.getDate() + 30);
+    const start = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    await this._call('add', Object.assign({}, data, { start_date: start }));
+    for (let n = 0; n < 30; n++) {
+      await this._wait(200);
+      const e = Object.keys(this._hass.states).find((x) => x.startsWith('switch.schedule_') && !before.has(x)
+        && (this._hass.states[x].attributes.tags || []).includes(this._config.tag));
+      if (e) {
+        await this._switch({ _entity: e }, false);
+        await this._wait(300);
+        await this._call('edit', { entity_id: e, weekdays: data.weekdays });
+        return;
+      }
+    }
+    throw new Error('Scheduler did not add the schedule');
+  }
+
+  /* Scheduler makes the entity_id from the name, so keep it unique. */
+  _newName(what) {
+    const base = (this._config.title || this._friendly()) + ' – ' + what;
+    this._used = this._used || new Set();
+    const used = new Set([...this._used].concat(Object.values(this._hass.states).filter((x) => x.entity_id && x.entity_id.startsWith('switch.schedule_')).map((x) => String(x.attributes.friendly_name || '').replace(/^Scheduler /, ''))));
+    let n = 1, name = base;
+    while (used.has(name)) { n += 1; name = base + ' ' + n; }
+    this._used.add(name);
+    return name;
+  }
+
+  /* Do one change at a time, then read everything back. */
+  async _work(fn, failed) {
+    if (this._busy) return;
+    this._busy = true;
+    this._dialog = null;
+    this._render();
+    try { await fn(); } catch (err) { this._toast(failed + ': ' + (err && err.message ? err.message : err)); }
+    await this._wait(700);
+    this._busy = false;
+    await this._load();
+    this._render();
   }
 
   async _save() {
     const ed = this._edit;
-    const weekdays = this._draftWeekdays();
-    if (!weekdays.length) { this._toast('Pick at least one day'); return; }
+    if (this._moveTimer) await this._flushMove();
+    if (!ed.weekdays.length) { this._toast('Pick at least one day'); return; }
     if (!ed.blocks.some((b) => b.state !== 'none')) { this._toast('Add at least one On or Off block'); return; }
-    const data = {
-      weekdays,
-      timeslots: this._timeslotsFrom(ed.blocks),
-      repeat_type: 'repeat',
-      name: (this._config.title || this._friendly()) + ' – ' + describeDays(weekdays),
-      tags: [this._config.tag],
-    };
-    try {
-      if (ed.entity) await this._hass.callService('scheduler', 'edit', Object.assign({ entity_id: ed.entity }, data));
-      else await this._hass.callService('scheduler', 'add', data);
-      this._screen = 'list';
-      this._edit = null;
-      setTimeout(() => this._afterChange(), 800);
-      this._render();
-    } catch (err) {
-      this._toast('Save failed: ' + (err && err.message ? err.message : err));
-    }
+    const change = { _days: ed.weekdays.slice(), _name: ed.name, _blocks: ed.blocks };
+    const item = this._items.find((i) => i._entity === ed.entity);
+    if (ed.entity && item) Object.assign(item, change);
+    else this._items.unshift(Object.assign({ _enabled: true, tags: [] }, change));   // a new one goes to the top
+    this._screen = 'list';
+    this._edit = null;
+    await this._work(() => this._sync(), 'Save failed');
   }
 
   async _delete() {
     const ed = this._edit;
-    if (ed.entity) {
-      if (!ed.confirmDelete) { ed.confirmDelete = true; this._render(); return; }
-      try { await this._hass.callService('scheduler', 'remove', { entity_id: ed.entity }); }
-      catch (err) { this._toast('Delete failed'); return; }
-    }
+    if (ed.entity && !ed.confirmDelete) { ed.confirmDelete = true; this._render(); return; }
     this._screen = 'list';
     this._edit = null;
-    setTimeout(() => this._afterChange(), 800);
-    this._render();
+    if (!ed.entity) { this._render(); return; }
+    await this._work(async () => {
+      await this._call('remove', { entity_id: ed.entity });
+      this._items = this._items.filter((i) => i._entity !== ed.entity);
+      await this._sync();
+    }, 'Delete failed');
   }
 
   async _toggle(item) {
-    const svc = item._enabled ? 'turn_off' : 'turn_on';
-    try {
-      await this._hass.callService('switch', svc, {}, { entity_id: item._entity });
-      setTimeout(() => this._afterChange(true), 800);
-    } catch (err) { this._toast('Could not switch the schedule'); }
+    if (this._busy) return;
+    await this._flushMove();
+    const it = this._items.find((i) => i._entity === item._entity);
+    if (!it) return;
+    it._enabled = !it._enabled;
+    await this._work(async () => {
+      // Off: stop it first, then the others take its days. On: the others give way first.
+      if (!it._enabled) await this._switch(it, false);
+      await this._sync();
+      if (it._enabled) await this._switch(it, true);
+    }, 'Could not switch the schedule');
   }
 
-  /* Keep the fallback schedule in step: it covers every day no enabled schedule covers. */
-  async _afterChange(applyNow) {
-    await this._load();
-    if (this._noneMode) {
-      for (const x of [this._default].concat(this._extraDefaults || []).filter(Boolean)) {
-        try { await this._hass.callService('scheduler', 'remove', { entity_id: x._entity }); } catch (err) { /* ignore */ }
-      }
-      return;
-    }
-    const covered = new Set();
-    for (const i of this._items) if (i._enabled) for (const c of cellsFor(i.weekdays)) covered.add(c);
-    const uncovered = new Set([...allCells()].filter((c) => !covered.has(c)));
-    const weekdays = cellsToWeekdays(uncovered);
-    const dtag = this._config.tag + '-default';
-    const data = {
-      weekdays,
-      timeslots: [{ start: '00:00:00', actions: [this._actionFor(this._defaultState)] }],
-      repeat_type: 'repeat',
-      name: (this._config.title || this._friendly()) + ' – default (' + this._states[this._defaultState].label + ')',
-      tags: [dtag],
+  /* Move up or down. Saved a moment after the last tap. */
+  _move(n, by) {
+    const to = n + by;
+    if (this._busy || to < 0 || to >= this._items.length) return;
+    const [i] = this._items.splice(n, 1);
+    this._items.splice(to, 0, i);
+    clearTimeout(this._moveTimer);
+    this._moveTimer = setTimeout(() => this._flushMove(), 1200);
+    this._render();
+  }
+
+  async _flushMove() {
+    if (!this._moveTimer) return;
+    clearTimeout(this._moveTimer);
+    this._moveTimer = null;
+    await this._work(() => this._sync(), 'Could not save the order');
+  }
+
+  /* ----- dialogs ----- */
+  _ask(title, html, buttons, input) {
+    this._dialog = { title, html, buttons: buttons.concat([{ label: 'Cancel', run: () => { this._dialog = null; this._render(); } }]), input };
+    this._render();
+    const box = this.shadowRoot.querySelector('.dbox');
+    if (box && box.scrollIntoView) box.scrollIntoView({ block: 'center' });
+    const inp = this.shadowRoot.querySelector('.dbox input');
+    if (inp) { inp.focus(); inp.select(); }
+  }
+
+  _rename() {
+    const ed = this._edit;
+    const set = async (name) => {
+      ed.name = name;
+      this._dialog = null;
+      this._render();
+      const item = this._items.find((i) => i._entity === ed.entity);
+      if (!item || !ed.entity) return;   // a new schedule: saved with it
+      item._name = name;
+      await this._work(() => this._sync(), 'Rename failed');
     };
-    try {
-      for (const x of this._extraDefaults || []) await this._hass.callService('scheduler', 'remove', { entity_id: x._entity });
-      if (!weekdays.length) {
-        if (this._default) await this._hass.callService('scheduler', 'remove', { entity_id: this._default._entity });
-      } else if (this._default) {
-        if (JSON.stringify(this._default.weekdays) !== JSON.stringify(weekdays)) {
-          await this._hass.callService('scheduler', 'edit', Object.assign({ entity_id: this._default._entity }, data));
-        }
-      } else {
-        await this._hass.callService('scheduler', 'add', data);
-      }
-      // If today is now uncovered, apply the default straight away.
-      if (applyNow) {
-        const t = this._weekDates().find((x) => x.today);
-        if (uncovered.has(t.idx + ':' + (this._holidays[t.iso] ? 1 : 0))) {
-          const a = this._actionFor(this._defaultState);
-          const [dom, svc] = a.service.split('.');
-          await this._hass.callService(dom, svc, a.service_data, { entity_id: a.entity_id });
-        }
-      }
-    } catch (err) { /* fallback is best effort */ }
+    this._ask('Rename schedule', 'Leave it blank to use the days: ' + esc(this._describe(ed.weekdays)) + '.', [
+      { label: 'Save name', main: true, run: () => set(this.shadowRoot.querySelector('.dbox input').value.trim().slice(0, 40)) },
+    ], { value: ed.name || '', placeholder: this._describe(ed.weekdays) });
+  }
+
+  /* ----- copy from ----- */
+  async _openCopy() {
+    this._sources = null;
+    this._screen = 'copy';
+    this._render();
+    const S = this._hass.states;
+    const ents = Object.keys(S).filter((e) => e.startsWith('switch.schedule_') && !(S[e].attributes.tags || []).some((t) => t.endsWith('-default')));
+    const domain = (e) => String(e || '').split('.')[0];
+    const items = (await this._read(ents)).filter((i) => {
+      const a = (((i.timeslots || [])[0] || {}).actions || [])[0] || {};
+      const svc = a.service || a.action || '';
+      if (this._config.kind === 'switch') return /\.turn_(on|off)$/.test(svc);
+      return svc === (this._config.kind === 'select_preset' ? 'input_select.select_option' : 'climate.set_preset_mode') && domain(a.entity_id) === domain(this._config.entity);
+    });
+    const groups = {};
+    for (const i of items) {
+      const tag = (i.tags || []).find((t) => !OWN_TAGS.some((o) => t.startsWith(o)) && !t.startsWith('paused:')) || '';
+      (groups[tag] = groups[tag] || { tag, title: String(i.name || tag).split(' – ')[0], items: [] }).items.push(i);
+    }
+    for (const g of Object.values(groups)) g.items.sort((a, b) => rank(a) - rank(b));
+    this._sources = Object.values(groups).sort((a, b) => (a.tag === this._config.tag) - (b.tag === this._config.tag) || a.title.localeCompare(b.title));
+    if (this._screen === 'copy') this._render();
+  }
+
+  _copyOne(item) {
+    this._openEdit(null);
+    Object.assign(this._edit, { weekdays: daysOf(item), blocks: this._blocksOf(item), name: customName(item) });
+    const first = this._edit.blocks.findIndex((b) => b.state !== this._defaultState);
+    this._edit.sel = first >= 0 ? first : 0;
+    this._render();
+  }
+
+  _copyAll(group) {
+    const n = (k) => k + ' schedule' + (k === 1 ? '' : 's');
+    const mine = this._items.slice();
+    const go = (replace) => {
+      const copies = group.items.map((i) => ({ _enabled: replace && i._enabled, tags: [], _days: daysOf(i), _name: customName(i), _blocks: this._blocksOf(i) }));
+      this._items = replace ? copies : mine.concat(copies);
+      this._screen = 'list';
+      return this._work(async () => {
+        await this._sync();   // the copies exist before anything is removed
+        if (replace) for (const m of mine) await this._call('remove', { entity_id: m._entity });
+      }, 'Copy failed');
+    };
+    const buttons = mine.length
+      ? [{ label: 'Replace', main: true, run: () => go(true) }, { label: 'Add, switched off', run: () => go(false) }]
+      : [{ label: 'Copy', main: true, run: () => go(true) }];
+    this._ask('Copy all from ' + group.title + '?', mine.length
+      ? '<b>Replace</b> removes the ' + n(mine.length) + ' here and copies ' + n(group.items.length) + '. <b>Add</b> keeps yours and puts the copies below them, switched off.'
+      : 'Copies ' + n(group.items.length) + ', on or off as they are there.', buttons);
+  }
+
+  _renderCopy() {
+    const body = this._sources === null ? '<div class="empty">Loading…</div>'
+      : (this._sources.map((g, gi) => '<div class="panel list"><div class="lhead"><span class="gname">' + esc(g.title) + (g.tag === this._config.tag ? ' (this one)' : '') + '</span>'
+        + (g.tag === this._config.tag ? '' : '<button class="add" data-copyall="' + gi + '">Copy all</button>') + '</div>'
+        + g.items.map((i, n) => '<div class="srow crow"><span class="sopen"><span class="sdays">' + esc(this._label(i)) + (i._enabled ? '' : ' <i class="off">off</i>') + '</span>'
+          + '<span class="stimes">' + (customName(i) ? esc(this._describe(daysOf(i))) + ' · ' : '') + esc(this._summary(this._blocksOf(i))) + '</span>' + this._bar(this._blocksOf(i), { cls: 'thin' }) + '</span>'
+          + '<button class="add" data-copy="' + gi + ':' + n + '" aria-label="Copy ' + esc(this._label(i)) + '">Copy</button></div>').join('')
+        + '</div>').join('') || '<div class="empty">No other schedules to copy.</div>');
+    return '<ha-card><div class="wrap"><div class="head row">' + BACK
+      + '<div style="flex:1;min-width:0"><div class="h1">Copy from…</div><div class="sub">To ' + esc(this._config.title || this._friendly()) + '</div></div></div>'
+      + body + '<span class="foot">Copy opens it for you to check before saving. Temperatures aren\'t copied: Comfort, Eco and Frost keep this device\'s own values.</span></div>' + this._renderDialog() + '</ha-card>';
+  }
+
+  _renderDialog() {
+    const d = this._dialog;
+    if (!d) return '';
+    return '<div class="dim"><div class="dbox" role="dialog" aria-label="' + esc(d.title) + '"><div class="h1">' + esc(d.title) + '</div><div class="dtext">' + d.html + '</div>'
+      + (d.input ? '<input type="text" maxlength="40" value="' + esc(d.input.value) + '" placeholder="' + esc(d.input.placeholder) + '" aria-label="Name">' : '')
+      + d.buttons.map((b, i) => '<button class="' + (b.main ? 'save' : 'ghost') + '" data-dlg="' + i + '">' + esc(b.label) + '</button>').join('') + '</div></div>';
   }
 
   _friendly() {
@@ -415,32 +710,108 @@ class ScheduleWeekCard extends HTMLElement {
     if (item) {
       this._edit = {
         entity: item._entity,
-        weekdays: (item.weekdays || []).slice(),
+        weekdays: daysOf(item),
         blocks: this._blocksOf(item),
         sel: 0,
+        name: customName(item),
       };
       const firstNonDefault = this._edit.blocks.findIndex((b) => b.state !== this._defaultState);
       this._edit.sel = firstNonDefault >= 0 ? firstNonDefault : 0;
     } else {
-      const free = this._freeCells(null);
+      const has = (d) => this._items.some((i) => daysOf(i)[0] === d);
       this._edit = {
         entity: null,
-        weekdays: cellsToWeekdays(free),
+        weekdays: has('daily') ? [] : !has('workday') ? ['workday'] : !has('weekend') ? ['weekend'] : [],
         blocks: [{ from: 0, to: 1440, state: this._defaultState }],
         sel: 0,
+        name: '',
       };
     }
     this._screen = 'edit';
     this._render();
   }
 
-  _freeCells(exceptEntity) {
-    const used = new Set();
-    for (const i of this._items) if (i._entity !== exceptEntity) for (const c of cellsFor(i.weekdays)) used.add(c);
-    return new Set([...allCells()].filter((c) => !used.has(c)));
+  /* ----- days off ----- */
+  _daysOff() {
+    const S = (this._hass && this._hass.states) || {};
+    return tidyDaysOff(parseDaysOff(this._offEntities.map((e) => (S[e] ? S[e].state : '')).join(' ')), isoOf(new Date()));
   }
 
-  _draftWeekdays() { return this._edit.weekdays.slice(); }
+  async _saveDaysOff(list) {
+    const S = this._hass.states, missing = this._offEntities.find((e) => !S[e]);
+    if (missing) { this._toast(missing + ' not found'); return false; }
+    // Fill the helpers in date order.
+    const text = this._offEntities.map(() => '');
+    let n = 0;
+    for (const t of formatDaysOff(tidyDaysOff(list, isoOf(new Date()))).split(' ').filter(Boolean)) {
+      while (n < text.length && (text[n] ? text[n] + ' ' : '').length + t.length > (S[this._offEntities[n]].attributes.max || 100)) n += 1;
+      if (n >= text.length) { this._toast('The list is full. Delete some dates first.'); return false; }
+      text[n] += (text[n] ? ' ' : '') + t;
+    }
+    try {
+      for (const [k, e] of this._offEntities.entries()) {
+        if (S[e].state !== text[k]) await this._hass.callService('input_text', 'set_value', { value: text[k] }, { entity_id: e });
+      }
+      return true;
+    } catch (err) { this._toast('Could not save: ' + (err && err.message ? err.message : err)); return false; }
+  }
+
+  _dateText(iso) {
+    const today = isoOf(new Date());
+    if (iso === today) return 'Today';
+    const d = dateOf(iso);
+    return DAY_ABBR[(d.getDay() + 6) % 7] + ' ' + d.getDate() + ' ' + MONTHS[d.getMonth()] + (iso.slice(0, 4) !== today.slice(0, 4) ? ' ' + d.getFullYear() : '');
+  }
+
+  _dayName(iso) { const d = dateOf(iso); return DAY_ABBR[(d.getDay() + 6) % 7] + ' ' + d.getDate() + ' ' + MONTHS[d.getMonth()]; }
+
+  _rangeText(f, u) {
+    const today = isoOf(new Date());
+    if (f < today) return u === today ? 'Today (last day)' : 'Now until ' + this._dateText(u);
+    if (f === u) return this._dateText(f);
+    const from = this._dateText(f);
+    return (f.slice(0, 4) === u.slice(0, 4) ? from.replace(/ \d{4}$/, '') : from) + ' – ' + this._dateText(u);
+  }
+
+  _renderDaysOff() {
+    const today = isoOf(new Date()), list = this._daysOff();
+    const has = (iso) => list.some((r) => r[0] <= iso && iso <= r[1]);
+    const quick = [[today, 'Today'], [addDays(today, 1), 'Tomorrow']].map(([iso, name]) => '<button class="big" data-one="' + iso + '"' + (has(iso) ? ' disabled' : '') + '><b>' + name + '</b><span>' + (has(iso) ? 'Already off' : esc(this._dayName(iso))) + '</span></button>').join('');
+    const r = this._range;
+    const form = !r ? '' : '<div class="panel"><span class="ptitle">' + (r.old ? 'Change dates' : 'Add a day off') + '</span>'
+      + (r.old ? '' : quick + '<span class="caps or">Or choose dates</span>')
+      + '<label class="drow">First day off<input type="date" data-rf value="' + r.from + '"' + (r.from >= today ? ' min="' + today + '"' : '') + '></label>'
+      + '<label class="drow">Last day off<input type="date" data-ru value="' + r.until + '" min="' + (r.from > today ? r.from : today) + '"></label>'
+      + '<button class="save" data-rsave="1">Save</button>'
+      + (r.old ? '<button class="del" data-rdel="1">Delete</button>' : '') + '<button class="ghost" data-rcancel="1">Cancel</button></div>';
+    const rows = list.map(([f, u], n) => {
+      const days = Math.round((dateOf(u) - dateOf(f)) / 864e5) + 1;
+      return '<div class="srow"><span class="sopen"><span class="sdays">' + esc(this._rangeText(f, u)) + '</span>'
+        + (f !== u ? '<span class="stimes">' + (f < today ? 'Started ' + esc(this._dateText(f)) + ' · ' : '') + days + ' days</span>' : '') + '</span>'
+        + '<button class="add" data-redit="' + n + '">Edit</button></div>';
+    }).join('') || '<div class="empty">No days off planned.</div>';
+    return '<ha-card><div class="wrap">' + form
+      + (r ? '' : '<div class="panel list"><div class="lhead"><span class="caps">Planned days off</span><button class="add" data-radd="1">+ Add dates</button></div>' + rows + '</div>') + '</div></ha-card>';
+  }
+
+  _bindDaysOff() {
+    const on = (sel, ev, fn) => this.shadowRoot.querySelectorAll(sel).forEach((el) => el.addEventListener(ev, fn));
+    const close = () => { this._range = null; this._render(); };
+    on('[data-one]', 'click', async (e) => { const d = e.currentTarget.dataset.one; if (await this._saveDaysOff(this._daysOff().concat([[d, d]]))) close(); });
+    on('[data-radd]', 'click', () => { const d = addDays(isoOf(new Date()), 1); this._range = { from: d, until: d, old: null }; this._render(); });
+    on('[data-redit]', 'click', (e) => { const r = this._daysOff()[+e.currentTarget.dataset.redit]; if (r) { this._range = { from: r[0], until: r[1], old: r }; this._render(); } });
+    on('[data-rf]', 'change', (e) => { if (!e.target.value) return; this._range.from = e.target.value; if (this._range.until < this._range.from) this._range.until = this._range.from; this._render(); });
+    on('[data-ru]', 'change', (e) => { if (e.target.value) this._range.until = e.target.value; });
+    on('[data-rcancel]', 'click', close);
+    const others = () => { const o = this._range.old; return this._daysOff().filter((r) => !o || r[0] !== o[0] || r[1] !== o[1]); };
+    on('[data-rdel]', 'click', async () => { if (await this._saveDaysOff(others())) close(); });
+    on('[data-rsave]', 'click', async () => {
+      const r = this._range;
+      if (r.until < r.from) { this._toast('The last day is before the first day'); return; }
+      if (r.until < isoOf(new Date())) { this._toast('Those dates have passed'); return; }
+      if (await this._saveDaysOff(others().concat([[r.from, r.until]]))) close();
+    });
+  }
 
   /* ----- rendering ----- */
   _render() {
@@ -448,6 +819,11 @@ class ScheduleWeekCard extends HTMLElement {
     const v = this._config.view;
     if (v === 'spacer') {
       this.shadowRoot.innerHTML = '<div style="height:' + (+this._config.bottom_space || 90) + 'px"></div>';
+      return;
+    }
+    if (v === 'days_off') {
+      this.shadowRoot.innerHTML = '<style>' + STYLES + '</style>' + this._renderDaysOff();
+      this._bindDaysOff();
       return;
     }
     if ((v === 'today' || v === 'today_large') && this._config.hide_if_empty !== false && !this._items.length) {
@@ -460,6 +836,7 @@ class ScheduleWeekCard extends HTMLElement {
     if (v === 'today') body = this._renderToday();
     else if (v === 'today_large') body = this._renderTodayLarge();
     else if (this._screen === 'edit' && this._edit) body = this._renderEdit();
+    else if (this._screen === 'copy') body = this._renderCopy();
     else body = this._renderList();
     const pad = this._config.bottom_space ? '<div style="height:' + (+this._config.bottom_space) + 'px"></div>' : '';
     this.shadowRoot.innerHTML = '<style>' + STYLES + '</style>' + body + pad;
@@ -493,7 +870,7 @@ class ScheduleWeekCard extends HTMLElement {
   _renderTodayLarge() {
     const days = this._weekDates();
     const t = days.find((x) => x.today);
-    const it = this._itemFor(t.idx, this._holidays[t.iso]);
+    const it = this._itemFor(t);
     const blocks = it ? this._blocksOf(it) : [{ from: 0, to: 1440, state: this._defaultState }];
     const segs = blocks.map((b) => {
       const st = this._states[b.state];
@@ -502,7 +879,7 @@ class ScheduleWeekCard extends HTMLElement {
     }).join('');
     const now = this._nowMin();
     return '<ha-card><div class="wrap"><div class="panel">'
-      + '<div class="selrow"><b>Today · ' + DAY_FULL[t.idx] + '</b><span class="sub">' + esc(it ? describeDays(it.weekdays) + ' schedule' : 'No schedule · ' + this._states[this._defaultState].label) + '</span></div>'
+      + '<div class="selrow"><b>Today · ' + DAY_FULL[t.idx] + '</b><span class="sub">' + esc(it ? this._label(it) + ' schedule' : 'No schedule · ' + this._states[this._defaultState].label) + '</span></div>'
       + '<div class="lbar"><div class="lsegs">' + segs + '</div><div class="now" style="left:' + (now / 1440 * 100) + '%"></div></div>'
       + '<div class="scale abs"><span style="left:0">00</span><span style="left:25%">06</span><span style="left:50%">12</span><span style="left:75%">18</span><span style="right:0">24</span></div>'
       + '</div></div></ha-card>';
@@ -534,17 +911,27 @@ class ScheduleWeekCard extends HTMLElement {
     const days = this._weekDates();
     const keyLabels = Object.keys(this._states).map((k) => '<span class="key"><i style="background:' + this._states[k].bg + '"></i>' + this._states[k].label + '</span>').join('');
     const week = days.map((d) => {
-      const it = this._itemFor(d.idx, this._holidays[d.iso]);
+      const it = this._itemFor(d);
       const blocks = it ? this._blocksOf(it) : [{ from: 0, to: 1440, state: this._defaultState }];
-      return '<div class="wrow"><span class="wday' + (d.today ? ' tday' : '') + '">' + DAY_ABBR[d.idx] + (this._holidays[d.iso] ? '*' : '') + '</span>'
+      return '<div class="wrow"><span class="wday' + (d.today ? ' tday' : '') + '">' + DAY_ABBR[d.idx] + (d.idx < 5 && this._isHoliday(d) ? '*' : '') + '</span>'
         + this._bar(blocks, { cls: d.today ? 'tbar' : '' }) + '</div>';
     }).join('');
-    const hol = days.some((d) => this._holidays[d.iso]) ? '<span class="foot">* bank holiday or day off: uses the weekend plan</span>' : '';
-    const rows = this._items.map((i, n) => '<div class="srow">'
-      + '<button class="sopen" data-open="' + n + '"><span class="sdays">' + esc(describeDays(i.weekdays)) + '</span><span class="stimes">' + esc(this._summary(this._blocksOf(i))) + '</span></button>'
-      + '<button class="tog' + (i._enabled ? ' on' : '') + '" data-tog="' + n + '" role="switch" aria-checked="' + (i._enabled ? 'true' : 'false') + '" aria-label="' + esc(describeDays(i.weekdays)) + ' schedule"><span></span></button>'
-      + '</div>').join('') || '<div class="empty">No schedules yet. Tap + Add.</div>';
-    const full = this._freeCells(null).size === 0;
+    const hol = days.some((d) => d.idx < 5 && this._isHoliday(d)) ? '<span class="foot">* bank holiday or day off: uses the weekend plan</span>' : '';
+    const UP = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M6 15l6-6 6 6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    const many = this._items.length > 1, above = [];
+    const rows = this._items.map((i, n) => {
+      const days = i._days || daysOf(i), blocks = i._blocks || this._blocksOf(i);
+      const name = i._name !== undefined ? i._name : customName(i), label = name || this._describe(days);
+      const covered = i._enabled && this._plan(days, above).never;
+      if (i._enabled) above.push(days);
+      return '<div class="srow">'
+        + (many ? '<span class="moves"><button class="mv" data-up="' + n + '" aria-label="Move ' + esc(label) + ' up"' + (n === 0 || this._busy ? ' disabled' : '') + '>' + UP + '</button>'
+          + '<button class="mv dn" data-down="' + n + '" aria-label="Move ' + esc(label) + ' down"' + (n === this._items.length - 1 || this._busy ? ' disabled' : '') + '>' + UP + '</button></span>' : '')
+        + '<button class="sopen" data-open="' + n + '"' + (this._busy ? ' disabled' : '') + '><span class="sdays">' + esc(label) + '</span><span class="stimes">' + (name ? esc(this._describe(days)) + ' · ' : '') + esc(this._summary(blocks)) + '</span>'
+        + (covered ? '<span class="stimes warn">Not used: the ones above cover its days</span>' : '') + '</button>'
+        + '<button class="tog' + (i._enabled ? ' on' : '') + '" data-tog="' + n + '" role="switch" aria-checked="' + (i._enabled ? 'true' : 'false') + '" aria-label="' + esc(label) + ' schedule"' + (this._busy ? ' disabled' : '') + '><span></span></button>'
+        + '</div>';
+    }).join('') || '<div class="empty">No schedules yet. Tap + Add.</div>';
     return '<ha-card><div class="wrap">'
       + (this._config.title ? '<div class="head"><div class="h1">' + esc(this._config.title) + '</div><div class="sub">' + esc(this._headerText()) + '</div></div>' : '<div class="sub">' + esc(this._headerText()) + '</div>')
       + (this._error ? '<div class="err">' + esc(this._error) + '</div>' : '')
@@ -552,27 +939,23 @@ class ScheduleWeekCard extends HTMLElement {
       + '<div class="scale"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>'
       + '<div class="keys">' + keyLabels + '</div>' + hol + '</div>'
       + '<div class="panel list"><div class="lhead"><span class="caps">Schedules</span>'
-      + '<button class="add" data-add="1"' + (full ? ' disabled title="Every day already has a schedule"' : '') + '>+ Add</button></div>' + rows + '</div>'
-      + '<span class="foot">' + (this._noneMode ? 'Days without a schedule are left alone.' : 'A day switched off stays ' + (this._config.kind !== 'switch' ? 'on ' + esc(this._states[this._defaultState].label) : esc(this._states[this._defaultState].label.toLowerCase())) + ' all day.') + ' Tap a schedule to change its days or times.</span>'
-      + '</div></ha-card>';
+      + '<span class="lbtns"><button class="add" data-copyfrom="1">Copy from…</button><button class="add" data-add="1">+ Add</button></span></div>' + rows + '</div>'
+      + '<span class="foot">' + (many ? 'If two schedules share a day, the higher one is used. ' : '') + (this._noneMode ? 'Days without a schedule are left alone.' : 'A day with no schedule stays ' + (this._config.kind !== 'switch' ? 'on ' + esc(this._states[this._defaultState].label) : esc(this._states[this._defaultState].label.toLowerCase())) + ' all day.') + ' Tap a schedule to change its days or times.</span>'
+      + '</div>' + this._renderDialog() + '</ha-card>';
   }
 
   _renderEdit() {
     const ed = this._edit;
-    const free = this._freeCells(ed.entity);
-    const mine = cellsFor(ed.weekdays);
-    const quick = [['workday', 'Workdays'], ['weekend', 'Weekends + bank hols']].map((q) => {
-      const cells = cellsFor([q[0]]);
-      const ok = [...cells].every((c) => free.has(c));
-      const on = ed.weekdays.length === 1 && ed.weekdays[0] === q[0];
-      return '<button class="chip q' + (on ? ' sel' : '') + '" data-quick="' + q[0] + '"' + (ok ? '' : ' disabled') + '>' + q[1] + '</button>';
-    }).join('');
+    // Preset days in a list; picking single days below makes it "Chosen days".
+    const presets = [['workday', 'Workdays'], ['weekend', 'Weekends + bank holidays'], ['daily', 'Every day']].concat(this._groups().map((g) => [g.id, g.name]));
+    const preset = ed.weekdays.length === 1 && !DAYS.includes(ed.weekdays[0]) ? ed.weekdays[0] : '';
+    if (preset && !presets.some((x) => x[0] === preset)) presets.push([preset, 'Unknown days']);
+    const quick = '<select class="pick" data-preset aria-label="Days">' + [['', 'Chosen days']].concat(presets)
+      .map((x) => '<option value="' + esc(x[0]) + '"' + (x[0] === preset ? ' selected' : '') + '>' + esc(x[1]) + '</option>').join('') + '</select>';
+    const mine = this._dayIdx(ed.weekdays);
     const dayBtns = DAYS.map((d, i) => {
-      const dayCells = cellsFor([d]);
-      const ok = [...dayCells].every((c) => free.has(c) || mine.has(c));
-      const fullyFree = [...dayCells].every((c) => free.has(c));
-      const on = mine.has(i + ':0') || mine.has(i + ':1');
-      return '<button class="day' + (on ? ' sel' : '') + (!fullyFree && !on ? ' used' : '') + '" data-day="' + i + '" aria-pressed="' + on + '" aria-label="' + DAY_FULL[i] + '"' + (ok || on ? '' : ' disabled') + '>' + DAY_SHORT[i] + '</button>';
+      const on = mine.includes(i);
+      return '<button class="day' + (on ? ' sel' : '') + '" data-day="' + i + '" aria-pressed="' + on + '" aria-label="' + DAY_FULL[i] + '">' + DAY_SHORT[i] + '</button>';
     }).join('');
     const blocks = ed.blocks;
     const segs = blocks.map((b, i) => {
@@ -590,11 +973,11 @@ class ScheduleWeekCard extends HTMLElement {
     }).join('');
     const nActs = Object.keys(this._states).length;
     return '<ha-card><div class="wrap">'
-      + '<div class="head row"><button class="back" data-back="1" aria-label="Back"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6"></path></svg></button>'
-      + '<div style="flex:1;min-width:0"><div class="h1">' + esc(this._config.title || this._friendly()) + '</div><div class="sub">' + esc(describeDays(ed.weekdays)) + '</div></div>'
+      + '<div class="head row">' + BACK
+      + '<div style="flex:1;min-width:0"><div class="h1">' + esc(this._config.title || this._friendly()) + '</div><div class="sub">' + esc(ed.name || this._describe(ed.weekdays)) + ' <button class="link" data-rename="1">(rename)</button></div></div>'
       + '<button class="save small" data-save="1">Save</button></div>'
-      + '<div class="panel"><span class="ptitle">Days</span><div class="quick">' + quick + '</div><div class="days">' + dayBtns + '</div>'
-      + '<span class="foot">Greyed days are in another schedule. Bank holidays follow the weekend plan.</span></div>'
+      + '<div class="panel"><span class="ptitle">Days</span>' + quick + '<div class="days">' + dayBtns + '</div>'
+      + '<span class="foot">' + (isGroup(ed.weekdays) ? 'Follows the days set for ' + esc(this._describe(ed.weekdays)) + '. Bank holidays and days off are left out.' : 'If another schedule has the same day, the one higher in the list is used.') + '</span></div>'
       + '<div class="panel"><span class="ptitle">Day plan · tap a block, drag the edges</span>'
       + '<div class="plan"><div class="segs">' + segs + '</div>' + handles + '</div>'
       + '<div class="scale abs"><span style="left:0">00</span><span style="left:25%">06</span><span style="left:50%">12</span><span style="left:75%">18</span><span style="right:0">24</span></div>'
@@ -602,7 +985,7 @@ class ScheduleWeekCard extends HTMLElement {
       + '<div class="acts" style="grid-template-columns:repeat(' + nActs + ',minmax(0,1fr))">' + acts + '</div>'
       + '<div class="pair"><button class="ghost" data-split="1">Split block</button><button class="ghost" data-merge="1">Merge with next</button></div></div></div>'
       + '<div class="pair bottom"><button class="del" data-del="1">' + (ed.entity ? (ed.confirmDelete ? 'Tap again to delete' : 'Delete') : 'Cancel') + '</button><button class="save" data-save="1">Save</button></div>'
-      + '</div></ha-card>';
+      + '</div>' + this._renderDialog() + '</ha-card>';
   }
 
   _bind() {
@@ -610,21 +993,28 @@ class ScheduleWeekCard extends HTMLElement {
     const on = (sel, ev, fn) => r.querySelectorAll(sel).forEach((el) => el.addEventListener(ev, fn));
     on('[data-open]', 'click', (e) => this._openEdit(this._items[+e.currentTarget.dataset.open]));
     on('[data-tog]', 'click', (e) => this._toggle(this._items[+e.currentTarget.dataset.tog]));
+    on('[data-up]', 'click', (e) => this._move(+e.currentTarget.dataset.up, -1));
+    on('[data-down]', 'click', (e) => this._move(+e.currentTarget.dataset.down, 1));
     on('[data-add]', 'click', () => this._openEdit(null));
+    on('[data-copyfrom]', 'click', () => this._openCopy());
+    on('[data-dlg]', 'click', (e) => { const b = this._dialog && this._dialog.buttons[+e.currentTarget.dataset.dlg]; if (b) b.run(); });
+    on('.dbox input', 'keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') this._dialog.buttons[0].run(); });
+    if (this._screen === 'copy') {
+      on('[data-back]', 'click', () => { this._screen = 'list'; this._dialog = null; this._render(); });
+      on('[data-copy]', 'click', (e) => { const [g, n] = e.currentTarget.dataset.copy.split(':'); this._copyOne(this._sources[+g].items[+n]); });
+      on('[data-copyall]', 'click', (e) => this._copyAll(this._sources[+e.currentTarget.dataset.copyall]));
+    }
     if (this._screen !== 'edit' || !this._edit) return;
     const ed = this._edit;
-    on('[data-back]', 'click', () => { this._screen = 'list'; this._edit = null; this._render(); });
+    on('[data-back]', 'click', () => { this._screen = 'list'; this._edit = null; this._dialog = null; this._render(); });
+    on('[data-rename]', 'click', () => this._rename());
     on('[data-save]', 'click', () => this._save());
     on('[data-del]', 'click', () => this._delete());
-    on('[data-quick]', 'click', (e) => { ed.weekdays = [e.currentTarget.dataset.quick]; this._render(); });
+    on('[data-preset]', 'change', (e) => { const v = e.currentTarget.value; ed.weekdays = v ? [v] : this._dayIdx(ed.weekdays).map((i) => DAYS[i]); this._render(); });
     on('[data-day]', 'click', (e) => {
       const i = +e.currentTarget.dataset.day;
       // Switching to single days: expand workday/weekend/daily into plain days first.
-      let days = new Set();
-      for (const w of ed.weekdays) {
-        if (DAYS.includes(w)) days.add(DAYS.indexOf(w));
-        else for (const c of cellsFor([w])) { const [d, h] = c.split(':'); if (h === '0') days.add(+d); }
-      }
+      const days = new Set(this._dayIdx(ed.weekdays));
       if (days.has(i)) days.delete(i); else days.add(i);
       ed.weekdays = [...days].sort().map((d) => DAYS[d]);
       this._render();
@@ -703,6 +1093,8 @@ class ScheduleWeekCard extends HTMLElement {
   }
 }
 
+const BACK = '<button class="back" data-back="1" aria-label="Back"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6"></path></svg></button>';
+
 const STYLES = `
 :host{display:block}
 ha-card{display:block}
@@ -745,11 +1137,37 @@ button:disabled{cursor:default;opacity:.45}
 .tog{width:52px;height:32px;border:0;border-radius:16px;background:#C5CAD1;position:relative;padding:0;flex:none}
 .tog span{position:absolute;top:4px;left:4px;width:24px;height:24px;border-radius:12px;background:#fff;transition:left .15s}
 .tog.on{background:var(--primary-color,#1C5FA8)}.tog.on span{left:24px}
-.quick{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
 .days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;margin-top:4px}
 .chip,.day{min-height:40px;border:1px solid var(--divider-color,#D5D9DE);border-radius:22px;background:var(--card-background-color,#fff);color:var(--primary-text-color,#1F2328);font-size:13px;font-weight:600;padding:0 6px}
 .day{height:44px;padding:0}
-.day.used{border-style:dashed}
+.big{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:54px;padding:0 20px;border:0;border-radius:27px;font:inherit;font-size:15px;background:var(--card-background-color,#fff);color:var(--primary-text-color,#1F2328)}
+.big span{font-size:13px;opacity:.75}
+.panel>.big{border:1px solid var(--divider-color,#D5D9DE);margin-top:8px}
+.big:disabled{opacity:.45}
+.or{margin-top:14px}
+.drow{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:14px;min-height:48px}
+.drow input{font:inherit;font-size:16px;padding:9px 12px;border:1px solid var(--divider-color,#D5D9DE);border-radius:14px;background:transparent;color:inherit;color-scheme:light dark}
+.panel>.save,.panel>.del,.panel>.ghost{width:100%;min-height:46px;flex:none;margin-top:6px}
+.moves{display:flex;flex-direction:column;margin:4px 6px 4px -8px;flex:none}
+.mv{width:40px;height:32px;display:flex;align-items:center;justify-content:center;background:none;border:0;padding:0;color:var(--primary-text-color,#1F2328)}
+.mv.dn svg{transform:rotate(180deg)}
+.mv:disabled{opacity:.2}
+.warn{color:var(--warning-color,#E0A030)}
+.pick{appearance:none;-webkit-appearance:none;width:100%;min-height:48px;padding:0 44px 0 18px;border:1px solid var(--divider-color,#D5D9DE);border-radius:24px;font:inherit;font-size:15px;font-weight:600;color:var(--primary-text-color,#1F2328);background:var(--card-background-color,#fff) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 9l6 6 6-6' fill='none' stroke='%238a919b' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 14px center/22px}
+.pick option{background:var(--card-background-color,#fff);color:var(--primary-text-color,#1F2328)}
+.lbtns{display:flex;gap:6px}
+.gname{font-size:15px;font-weight:700}
+.link{background:none;border:0;padding:6px 4px;margin:-6px 0;color:var(--primary-color,#1C5FA8);font-size:13px;text-decoration:underline}
+.crow{gap:12px}
+.crow .add{flex:none}
+.crow .bar.thin{margin-top:6px;overflow:hidden}
+.off{font-style:normal;font-size:11px;font-weight:600;color:var(--secondary-text-color,#5B6270);border:1px solid var(--divider-color,#D5D9DE);border-radius:8px;padding:1px 6px;margin-left:4px}
+ha-card{position:relative}
+.dim{position:absolute;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:flex-start;justify-content:center;padding:40px 12px;z-index:5;border-radius:18px}
+.dbox{position:sticky;top:40px;width:100%;max-width:400px;box-sizing:border-box;background:var(--card-background-color,#fff);color:var(--primary-text-color,#1F2328);border-radius:22px;padding:18px;display:flex;flex-direction:column;gap:10px;box-shadow:0 8px 30px rgba(0,0,0,.4)}
+.dbox .save,.dbox .ghost{flex:none;min-height:46px;border-radius:23px;font-size:14px}
+.dtext{font-size:14px;line-height:1.45}
+.dbox input{font:inherit;font-size:16px;padding:12px 14px;border:1px solid var(--divider-color,#D5D9DE);border-radius:14px;background:transparent;color:inherit;box-sizing:border-box;width:100%}
 .chip.sel,.day.sel{background:var(--primary-text-color,#1F2328);color:var(--card-background-color,#fff);border-color:var(--primary-text-color,#1F2328)}
 .plan{position:relative;height:52px;touch-action:none;margin:0 2px}
 .segs{position:absolute;left:0;right:0;top:4px;height:44px;display:flex;gap:2px;border-radius:10px;overflow:hidden}
