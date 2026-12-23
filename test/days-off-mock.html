@@ -1,7 +1,7 @@
 <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=390">
 <style>body{margin:0;padding-top:10px;font-family:Roboto,system-ui,sans-serif;background:#111;--card-background-color:#1c1c1e;--primary-text-color:#E6E8EB;--secondary-text-color:#9BA3AE;--primary-color:#03a9f4;--divider-color:#33363b;--error-color:#ff6b6b}</style>
 <script src="../dist/schedule-week-card.js"></script></head><body><schedule-week-card id="c"></schedule-week-card><script>
-window.V=['unknown','unknown','unknown','unknown'];const E=V.map((_,i)=>'input_text.days_off_'+(i+1)),el=document.getElementById('c');el.setConfig({view:'days_off',entities:E});
+window.V=['unknown','unknown','unknown','unknown'];const E=V.map((_,i)=>'input_text.days_off_'+(i+1)),el=document.getElementById('c');el.setConfig({view:'days_off',entities:E,people:[{id:'a',name:'Alex'},{id:'c',name:'Child'},{id:'s',name:'Sam'}]});
 window.push=()=>{const s={};E.forEach((e,i)=>s[e]={state:V[i],attributes:{max:255}});el.hass={states:s,callService:async(d,s,data,t)=>{if(data.value.length>255)throw new Error('too long');V[E.indexOf(t.entity_id)]=data.value;setTimeout(push,30)}}};push();
 window.msg=[];document.addEventListener('hass-notification',e=>msg.push(e.detail.message));
 </script></body></html>

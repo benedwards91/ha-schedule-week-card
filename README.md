@@ -9,8 +9,8 @@ It sits on top of the [Scheduler component](https://github.com/nielsfaber/schedu
 - **Names** (since 0.4.0): tap **(rename)** under the title while editing a schedule. Kept in a `name:` tag, so the schedule's entity ID never changes.
 - **Copy from…** (since 0.4.0): copy one schedule, or all of them, from another device of the same kind.
 - **Priority** (since 0.4.0): schedules can share days, and the one higher in the list is used. Move them with the arrows. The card gives each schedule the days and conditions left over by the ones above it, so Scheduler does the switching and the card doesn't need to be open.
-- **Day groups** (since 0.4.0): any binary sensor with a `schedule_days_name` attribute (its label) and a `weekdays` attribute (`['tue', 'thu']`) appears in the days list, for example work-from-home days. It should be on while today is one of its days, and off on bank holidays.
-- **Days off** (`view: days_off`, since 0.4.0): a list of planned dates to add to (today, tomorrow or a range), change or delete, kept in `entities:`, one or more `input_text` helpers with `max: 255` (about 18 bookings each). Dates that have passed are dropped. A template on top of the Workday sensor can then switch those days to the weekend plan.
+- **Day groups** (since 0.4.0): any binary sensor with a `schedule_days_name` attribute (its label) and a `weekdays` attribute (`['tue', 'thu']`) appears in the days list, for example work-from-home days. It should be on while today is one of its days, and off on bank holidays. With a `days_off_person` attribute (that person's letter), it also counts on days off that the person doesn't have off. `members: [entity IDs]` makes a group of other groups.
+- **Days off** (`view: days_off`, since 0.4.0): a list of planned dates to add to (today, tomorrow or a range), change or delete, kept in `entities:`, one or more `input_text` helpers with `max: 255` (about 18 bookings each). Dates that have passed are dropped. `people:` (since 0.4.1), for example `[{id: a, name: Alex}, {id: s, name: Sam}]`, adds a choice of who is off; the letters of those who are not off are stored after the dates (`+s`), so no letters means everyone. A template on top of the Workday sensor can then switch those days to the weekend plan.
 - **Workdays / Weekends + bank holidays** in the days list use Scheduler's `workday` / `weekend`, which follow the [Workday](https://www.home-assistant.io/integrations/workday/) integration.
 - **Default for uncovered days:** the card keeps one extra Scheduler schedule (tag `<tag>-default`) that sets the default state on days no switched-on schedule covers. Switching a schedule off from the card applies the default straight away if today is affected.
 - **Today strip** (`view: today`): a thin bar with a "now" marker, for under a button.
@@ -33,7 +33,7 @@ It sits on top of the [Scheduler component](https://github.com/nielsfaber/schedu
 
 ## Requirements
 - Scheduler component (integration) installed and set up.
-- Optional: Workday integration (`binary_sensor.workday_sensor`) for bank holidays. If `binary_sensor.workday_sensor` is a template on top of the integration's renamed sensor, the card finds that sensor itself. A `days_off` attribute (`[['2026-12-24', '2027-01-02'], …]`) on the template marks extra days off in the week view (since 0.4.0).
+- Optional: Workday integration (`binary_sensor.workday_sensor`) for bank holidays. If `binary_sensor.workday_sensor` is a template on top of the integration's renamed sensor, the card finds that sensor itself. A `days_off` attribute (`[['2026-12-24', '2027-01-02', ''], …]`, the third being the letters of those who are not off) on the template marks extra days off in the week view (since 0.4.0).
 
 ## Install
 Marketplace (HACS) › ⋮ › Custom repositories › add this repository's URL as **Dashboard** › open **Schedule Week Card** › Download › reload the browser.
@@ -59,7 +59,7 @@ bottom_space: 90                            # optional: empty space (px) under t
 
 ## Notes
 - Schedules saved with 0.4.0 use Scheduler conditions and `days:`/`order:` tags that older versions of the card don't understand. Before renaming `binary_sensor.workday_sensor`, note that Scheduler also renames it inside existing schedules.
-- One schedule per day per device: days used by another schedule of the same device are greyed out in the editor.
+- Change and switch schedules in this card rather than elsewhere: the rules of all the schedules of a device depend on each other. If they ever get out of step (a save that was cut off, a schedule switched elsewhere, a removed day group), the card shows an **Update** button.
 - Exact times can be typed in the Selected block row.
 - Plain web component, no outside libraries.
 

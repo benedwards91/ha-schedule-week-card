@@ -18,11 +18,11 @@ room('master_bedroom','Master Bedroom heating',[['06:00:00','07:00:00','comfort'
 put({name:'Office heating – Workdays',weekdays:['workday'],tags:['office-heating'],timeslots:slots('office','eco',[['07:00:00','16:30:00','comfort']]),enabled:false});
 put({name:'Xmas tree',weekdays:['workday'],tags:['xmas-tree'],timeslots:[{start:'16:00:00',stop:'22:30:00',actions:[{service:'switch.turn_on',entity_id:'switch.x',service_data:{}}]}]});
 runs.length=0;
-window.W={state:'on',attrs:{},groups:[['binary_sensor.person_a_home_days','Sam home',['tue','thu'],1],['binary_sensor.person_b_home_days','Alex home',['fri'],2],['binary_sensor.either_home_days','Either home',['tue','thu','fri'],3]]};let u=0;
+window.W={state:'on',attrs:{},groups:[['binary_sensor.person_a_home_days','Sam home',['tue','thu'],1],['binary_sensor.person_b_home_days','Alex home',['fri'],2],['binary_sensor.either_home_days','Either home',['tue','thu','fri'],3],['binary_sensor.child_nursery_days','Child nursery',['mon','wed'],4,'w']]};let u=0;
 function states(){const s={};const add=(e,state,a)=>s[e]={entity_id:e,state,attributes:a||{},last_updated:String(u)};
  for(const i of Object.values(DB))add(i.entity_id,i.enabled?'on':'off',{tags:i.tags.slice(),friendly_name:'Scheduler '+i.name});
  for(const r of ['dining_room','master_bedroom','office'])add('input_select.heating_'+r+'_scheduled','eco',{options:['comfort','eco','frost'],friendly_name:r});
- add('binary_sensor.workday_sensor',W.state,W.attrs);if(W.groups)for(const [e,n,d,o] of W.groups)add(e,'off',{schedule_days_name:n,weekdays:d,schedule_days_order:o});add('binary_sensor.workday_calendar','on',{});return s}
+ add('binary_sensor.workday_sensor',W.state,W.attrs);if(W.groups)for(const [e,n,d,o,x] of W.groups)add(e,'off',{schedule_days_name:n,weekdays:d,schedule_days_order:o,days_off_person:x});add('binary_sensor.workday_calendar','on',{});return s}
 const byE=(e)=>{const i=Object.values(DB).find(x=>x.entity_id===e);if(!i)throw new Error('Entity not found: '+e);return i};
 const hol=['2026-12-24','2026-12-25','2026-12-28','2026-12-29','2026-12-30','2026-12-31','2027-01-01'];
 const el=document.getElementById('c');

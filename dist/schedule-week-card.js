@@ -6,7 +6,7 @@
  *
  * Plain web component, no outside libraries.
  */
-const SWC_VERSION = '0.4.0';
+const SWC_VERSION = '0.4.1';
 
 const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
 const DAY_SHORT = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
@@ -87,7 +87,8 @@ function rank(item) {
 /* ---------- days off ----------
  * A list of dates kept in one or more input_text helpers (Home Assistant allows 255
  * characters in each, about 18 bookings), as "261224-270102 270215": from-until, or a
- * single day, yymmdd. In the code: [['2026-12-24', '2027-01-02'], …], sorted.
+ * single day, yymmdd. "270215-270219+dw": people d and w are not off (see `people:`), so
+ * without letters everyone is. In the code: [['2026-12-24', '2027-01-02', ''], …], sorted.
  */
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 function isoOf(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
@@ -95,21 +96,37 @@ function dateOf(iso) { const [y, m, d] = iso.split('-').map(Number); return new 
 function addDays(iso, n) { const d = dateOf(iso); d.setDate(d.getDate() + n); return isoOf(d); }
 function parseDaysOff(text) {
   const iso = (t) => '20' + t.slice(0, 2) + '-' + t.slice(2, 4) + '-' + t.slice(4, 6);
-  return String(text || '').split(' ').filter((t) => /^\d{6}(-\d{6})?$/.test(t))
-    .map((t) => { const p = t.split('-'); return [iso(p[0]), iso(p[1] || p[0])]; }).sort((a, b) => (a[0] < b[0] ? -1 : 1));
+  return String(text || '').split(' ').filter((t) => /^\d{6}(-\d{6})?(\+[a-z]+)?$/.test(t))
+    .map((t) => { const [d, o] = t.split('+'), p = d.split('-'); return [iso(p[0]), iso(p[1] || p[0]), o || '']; }).sort((a, b) => (a[0] < b[0] ? -1 : 1));
 }
-/* Sort, join dates that overlap or follow on, and drop what has passed. */
+/* Sort, join dates that overlap or follow on (with the same people), and drop what has passed. */
 function tidyDaysOff(list, today) {
   const out = [];
-  for (const [f, u] of list.filter((r) => r[1] >= today).map((r) => r.slice()).sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
+  for (const [f, u, o] of list.filter((r) => r[1] >= today).map((r) => r.slice()).sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
     const last = out[out.length - 1];
-    if (last && f <= addDays(last[1], 1)) { if (u > last[1]) last[1] = u; } else out.push([f, u]);
+    if (last && last[2] === o && f <= addDays(last[1], 1)) { if (u > last[1]) last[1] = u; } else out.push([f, u, o]);
   }
   return out;
 }
 function formatDaysOff(list) {
   const c = (d) => d.slice(2).replace(/-/g, '');
-  return list.map(([f, u]) => (f === u ? c(f) : c(f) + '-' + c(u))).join(' ');
+  return list.map(([f, u, o]) => (f === u ? c(f) : c(f) + '-' + c(u)) + (o ? '+' + o : '')).join(' ');
+}
+/* Add a booking. On dates it shares with another one, the new one counts, or with combine
+   everyone who is off in either of them. */
+function addDayOff(list, r, combine) {
+  const out = [];
+  let rest = [r];
+  for (const o of list) {
+    if (o[1] < r[0] || o[0] > r[1]) { out.push(o); continue; }
+    if (o[0] < r[0]) out.push([o[0], addDays(r[0], -1), o[2]]);
+    if (o[1] > r[1]) out.push([addDays(r[1], 1), o[1], o[2]]);
+    if (!combine) continue;
+    const f = o[0] > r[0] ? o[0] : r[0], u = o[1] < r[1] ? o[1] : r[1];
+    out.push([f, u, [...r[2]].filter((x) => o[2].includes(x)).join('')]);
+    rest = rest.flatMap((x) => (x[1] < f || x[0] > u ? [x] : [[x[0], addDays(f, -1), x[2]], [addDays(u, 1), x[1], x[2]]].filter((y) => y[0] <= y[1])));
+  }
+  return out.concat(rest);
 }
 
 /* ---------- the card ---------- */
@@ -217,6 +234,7 @@ class ScheduleWeekCard extends HTMLElement {
       this._items = items.filter((i) => !(i.tags || []).includes(dtag)).sort((a, b) => rank(a) - rank(b));
       await this._loadHolidays();
       if (items.length || !ents.length) this._error = '';
+      this._stale = this._config.view === 'week' && await this._outOfStep();
     } catch (err) {
       this._error = 'Could not read the schedules: ' + (err && err.message ? err.message : err);
     }
@@ -257,13 +275,17 @@ class ScheduleWeekCard extends HTMLElement {
 
   /* Day groups: binary sensors with a `schedule_days_name` attribute (what the card calls
      it) and a `weekdays` attribute (['mon', …]), on while today is one of those days.
-     A group counts on workdays only, so holidays and days off keep the weekend plan. */
+     A group counts on workdays only, so holidays and days off keep the weekend plan.
+     With a `days_off_person` attribute (a letter) it also counts on days off that this person
+     doesn't have off. `members` (entity IDs) makes a group of other groups: any of them. */
   _groups() {
     const S = (this._hass && this._hass.states) || {};
     return Object.keys(S).filter((e) => e.startsWith('binary_sensor.') && S[e].attributes.schedule_days_name)
-      .map((e) => ({ id: e, name: S[e].attributes.schedule_days_name, weekdays: S[e].attributes.weekdays || [], sort: S[e].attributes.schedule_days_order || 0 }))
+      .map((e) => ({ id: e, name: S[e].attributes.schedule_days_name, weekdays: S[e].attributes.weekdays || [], person: S[e].attributes.days_off_person || '', members: S[e].attributes.members || [], sort: S[e].attributes.schedule_days_order || 0 }))
       .sort((a, b) => a.sort - b.sort || a.name.localeCompare(b.name));
   }
+
+  _group(id) { return this._groups().find((g) => g.id === id) || null; }
 
   _describe(days) {
     if (isGroup(days)) { const g = this._groups().find((x) => x.id === days[0]); return g ? g.name : 'Unknown days'; }
@@ -292,7 +314,12 @@ class ScheduleWeekCard extends HTMLElement {
     if (days[0] === 'daily') return true;
     if (days[0] === 'workday') return work;
     if (days[0] === 'weekend') return !work;
-    if (isGroup(days)) return work && this._dayIdx(days).includes(d.idx);
+    if (isGroup(days)) {
+      const g = this._group(days[0]), off = this._dayOff(d);
+      if (g && g.members.length) return g.members.some((m) => m !== g.id && this._applies([m], d));
+      const counts = g && g.person ? d.idx < 5 && !this._holidays[d.iso] && (!off || String(off[2] || '').includes(g.person)) : work;
+      return counts && this._dayIdx(days).includes(d.idx);
+    }
     return days.includes(DAYS[d.idx]);
   }
 
@@ -305,11 +332,12 @@ class ScheduleWeekCard extends HTMLElement {
   }
 
   /* Weekend plan on this date? Bank holidays, plus the sensor's days_off list ([[from, until], …]). */
-  _isHoliday(d) {
-    if (d.idx > 4) return !!this._holidays[d.iso];
-    const w = this._hass && this._hass.states[WORKDAY];
-    const off = (w && w.attributes.days_off) || [];
-    return !!this._holidays[d.iso] || (Array.isArray(off) && off.some((r) => r[0] <= d.iso && d.iso <= r[1]));
+  _isHoliday(d) { return !!this._holidays[d.iso] || (d.idx < 5 && !!this._dayOff(d)); }
+
+  /* The day-off booking for this date, if any. */
+  _dayOff(d) {
+    const w = this._hass && this._hass.states[WORKDAY], off = (w && w.attributes.days_off) || [];
+    return (Array.isArray(off) && off.find((r) => r[0] <= d.iso && d.iso <= r[1])) || null;
   }
 
   async _loadHolidays() {
@@ -413,17 +441,22 @@ class ScheduleWeekCard extends HTMLElement {
     const sensor = !!this._hass.states[WORKDAY];
     let on = DAYS.slice(), never = false;
     const cond = {};   // entity -> 'on' | 'off'
+    const own = (e) => { const g = this._group(e); return !!(g && (g.person || g.members.length)); };
     const need = (e, v) => { if (cond[e] && cond[e] !== v) never = true; cond[e] = v; };
     const work = (v) => { if (sensor) need(WORKDAY, v); if (v === 'on') on = on.filter((d) => DAYS.indexOf(d) < 5); else if (!sensor) on = on.filter((d) => DAYS.indexOf(d) > 4); };
     if (days[0] === 'workday') work('on');
     else if (days[0] === 'weekend') work('off');
-    else if (isGroup(days)) { work('on'); need(days[0], 'on'); }
+    else if (isGroup(days)) {
+      if (!this._hass.states[days[0]]) never = true;   // removed from Home Assistant
+      if (own(days[0])) on = on.filter((d) => DAYS.indexOf(d) < 5); else work('on');
+      need(days[0], 'on');
+    }
     else if (days[0] !== 'daily') on = days.slice();
     for (const a of above) {
       if (a[0] === 'daily') never = true;
       else if (a[0] === 'workday') work('off');
       else if (a[0] === 'weekend') work('on');
-      else if (isGroup(a)) { if (cond[WORKDAY] !== 'off') need(a[0], 'off'); }
+      else if (isGroup(a)) { if (!this._hass.states[a[0]]) continue; if (cond[WORKDAY] !== 'off' || own(a[0])) need(a[0], 'off'); }
       else on = on.filter((d) => !a.includes(d));
     }
     if (!on.length) never = true;
@@ -449,9 +482,26 @@ class ScheduleWeekCard extends HTMLElement {
     return key(item) === key(data);
   }
 
+  /* Day sensors these schedules need that can't be read right now (Home Assistant is still
+     starting, or something is broken). Rules worked out without them would be wrong. */
+  _notReady() {
+    const S = this._hass.states;
+    return [WORKDAY].concat(this._items.map((i) => i._days || daysOf(i)).filter(isGroup).map((d) => d[0]))
+      .filter((e) => S[e] && !['on', 'off'].includes(S[e].state));
+  }
+
+  /* Does Scheduler hold something else than the list on this card asks for? That happens
+     after a save that was cut off, a schedule switched outside this card, a removed person,
+     or an update of this card. Rooms never saved with 0.4.0 or later are left alone. */
+  async _outOfStep() {
+    if (this._error || !this._items.some((i) => tagValue(i, DAYS_TAG)) || this._notReady().length) return false;
+    return (await this._sync(true)) > 0;
+  }
+
   /* Bring Scheduler in line with this._items (their order, days, names and blocks).
      Only what differs is changed. An item without _entity is added. */
-  async _sync() {
+  async _sync(dry) {
+    let n0 = 0;
     const above = [], add = [];
     for (const [n, i] of this._items.entries()) {
       const days = i._days || daysOf(i), name = i._name !== undefined ? i._name : customName(i);
@@ -464,8 +514,9 @@ class ScheduleWeekCard extends HTMLElement {
         tags: [this._config.tag, DAYS_TAG + days.join(','), ORDER_TAG + n].concat(name ? [NAME_TAG + name] : [], other),
       };
       if (!i._entity) add.push([i, Object.assign({ repeat_type: 'repeat', name: this._newName(name || this._describe(days)) }, data)]);
-      else if (!this._same(i, data)) await this._call('edit', Object.assign({ entity_id: i._entity }, data));
+      else if (!this._same(i, data)) { n0 += 1; if (!dry) await this._call('edit', Object.assign({ entity_id: i._entity }, data)); }
     }
+    if (dry) return n0 + (await this._syncDefault(above, true));
     for (const [i, data] of add) {
       if (i._enabled) await this._call('add', data); else await this._addOff(data);
       await this._wait(150);
@@ -474,21 +525,23 @@ class ScheduleWeekCard extends HTMLElement {
   }
 
   /* The fallback: runs the default state on every day that no schedule covers. */
-  async _syncDefault(above) {
-    const plan = this._plan(['daily'], above);
-    const spare = (this._extraDefaults || []).concat(plan.never || this._noneMode ? [this._default] : []).filter(Boolean);
-    for (const x of spare) await this._call('remove', { entity_id: x._entity });
-    if (plan.never || this._noneMode) return;
-    const data = {
+  async _syncDefault(above, dry) {
+    const plan = this._plan(['daily'], above), none = plan.never || this._noneMode, d = this._default;
+    const spare = (this._extraDefaults || []).concat(none ? [d] : []).filter(Boolean);
+    const data = none ? null : {
       weekdays: plan.weekdays,
       timeslots: this._timeslots([{ from: 0, to: 1440, state: this._defaultState }], plan.conditions),
       tags: [this._config.tag + '-default'],
     };
-    if (!this._default) await this._call('add', Object.assign({ repeat_type: 'repeat', name: (this._config.title || this._friendly()) + ' – default (' + this._states[this._defaultState].label + ')' }, data));
+    if (dry) return spare.length + (none || (d && d._enabled && this._same(d, data)) ? 0 : 1);
+    for (const x of spare) await this._call('remove', { entity_id: x._entity });
+    if (none) return 0;
+    if (!d) await this._call('add', Object.assign({ repeat_type: 'repeat', name: (this._config.title || this._friendly()) + ' – default (' + this._states[this._defaultState].label + ')' }, data));
     else {
-      if (!this._same(this._default, data)) await this._call('edit', Object.assign({ entity_id: this._default._entity }, data));
-      if (!this._default._enabled) await this._switch(this._default, true);
+      if (!this._same(d, data)) await this._call('edit', Object.assign({ entity_id: d._entity }, data));
+      if (!d._enabled) await this._switch(d, true);
     }
+    return 0;
   }
 
   /* Add a schedule switched off, without it running first: a start date a month ahead
@@ -526,8 +579,15 @@ class ScheduleWeekCard extends HTMLElement {
   /* Do one change at a time, then read everything back. */
   async _work(fn, failed) {
     if (this._busy) return;
-    this._busy = true;
     this._dialog = null;
+    const bad = this._notReady();   // stop before anything is changed
+    if (bad.length) {
+      this._toast(bad[0] + ' is not available. Try again in a minute. If it was removed for good, delete that entity first.');
+      await this._load();
+      this._render();
+      return;
+    }
+    this._busy = true;
     this._render();
     try { await fn(); } catch (err) { this._toast(failed + ': ' + (err && err.message ? err.message : err)); }
     await this._wait(700);
@@ -536,9 +596,14 @@ class ScheduleWeekCard extends HTMLElement {
     this._render();
   }
 
+  async _idle() { while (this._busy) await this._wait(100); if (this._moveTimer) await this._flushMove(); }
+
   async _save() {
     const ed = this._edit;
-    if (this._moveTimer) await this._flushMove();
+    await this._idle();
+    if (this._edit !== ed) return;
+    const bad = this._notReady();
+    if (bad.length) { this._toast(bad[0] + ' is not available. Try again in a minute.'); return; }
     if (!ed.weekdays.length) { this._toast('Pick at least one day'); return; }
     if (!ed.blocks.some((b) => b.state !== 'none')) { this._toast('Add at least one On or Off block'); return; }
     const change = { _days: ed.weekdays.slice(), _name: ed.name, _blocks: ed.blocks };
@@ -556,6 +621,7 @@ class ScheduleWeekCard extends HTMLElement {
     this._screen = 'list';
     this._edit = null;
     if (!ed.entity) { this._render(); return; }
+    await this._idle();
     await this._work(async () => {
       await this._call('remove', { entity_id: ed.entity });
       this._items = this._items.filter((i) => i._entity !== ed.entity);
@@ -773,43 +839,77 @@ class ScheduleWeekCard extends HTMLElement {
     return (f.slice(0, 4) === u.slice(0, 4) ? from.replace(/ \d{4}$/, '') : from) + ' – ' + this._dateText(u);
   }
 
+  _whoText(not) {
+    const people = this._config.people || [], off = people.filter((x) => !not.includes(x.id)).map((x) => x.name);
+    return !people.length ? '' : off.length === people.length ? 'Everyone off' : off.length ? off.join(' and ') + ' off' : '';
+  }
+
+  /* Save a booking. If it shares dates with others for different people, ask first. */
+  async _bookDaysOff(f, u, others, close) {
+    const r = [f, u, this._range.not], people = this._config.people || [];
+    if (people.length && people.every((x) => r[2].includes(x.id))) { this._toast('Choose at least one person who is off'); return; }
+    const save = async (combine) => { this._dialog = null; if (await this._saveDaysOff(addDayOff(others, r, combine))) close(); else this._render(); };
+    const clash = others.filter((o) => o[0] <= u && f <= o[1] && o[2] !== r[2]);
+    if (!clash.length) { await save(false); return; }
+    this._ask('Some dates are already booked', clash.map((o) => '<b>' + esc(this._rangeText(o[0], o[1])) + '</b>: ' + esc(this._whoText(o[2]).toLowerCase().startsWith('everyone') ? 'everyone off' : this._whoText(o[2]))).join('<br>')
+      + '<br><br><b>Combine</b> adds ' + esc(this._whoText(r[2]).replace(/ off$/, '')) + ' to whoever is already off. <b>Replace</b> uses only the new choice on the shared dates.', [
+      { label: 'Combine', main: true, run: () => save(true) }, { label: 'Replace', run: () => save(false) }]);
+  }
+
   _renderDaysOff() {
     const today = isoOf(new Date()), list = this._daysOff();
-    const has = (iso) => list.some((r) => r[0] <= iso && iso <= r[1]);
+    const has = (iso) => list.some((r) => r[0] <= iso && iso <= r[1] && !r[2]);
     const quick = [[today, 'Today'], [addDays(today, 1), 'Tomorrow']].map(([iso, name]) => '<button class="big" data-one="' + iso + '"' + (has(iso) ? ' disabled' : '') + '><b>' + name + '</b><span>' + (has(iso) ? 'Already off' : esc(this._dayName(iso))) + '</span></button>').join('');
     const r = this._range;
+    const people = this._config.people || [];
+    const switches = !r || !people.length ? '' : '<span class="caps or">Who\'s off?</span>' + people.map((o) => {
+      const off = !r.not.includes(o.id);
+      return '<button class="drow who" data-who="' + esc(o.id) + '" role="switch" aria-checked="' + off + '"><span>' + esc(o.name) + '</span><span class="tog' + (off ? ' on' : '') + '"><span></span></span></button>';
+    }).join('');
     const form = !r ? '' : '<div class="panel"><span class="ptitle">' + (r.old ? 'Change dates' : 'Add a day off') + '</span>'
+      + switches
       + (r.old ? '' : quick + '<span class="caps or">Or choose dates</span>')
       + '<label class="drow">First day off<input type="date" data-rf value="' + r.from + '"' + (r.from >= today ? ' min="' + today + '"' : '') + '></label>'
       + '<label class="drow">Last day off<input type="date" data-ru value="' + r.until + '" min="' + (r.from > today ? r.from : today) + '"></label>'
       + '<button class="save" data-rsave="1">Save</button>'
       + (r.old ? '<button class="del" data-rdel="1">Delete</button>' : '') + '<button class="ghost" data-rcancel="1">Cancel</button></div>';
-    const rows = list.map(([f, u], n) => {
+    const rows = list.map(([f, u, o], n) => {
       const days = Math.round((dateOf(u) - dateOf(f)) / 864e5) + 1;
+      const notes = [f < today && u !== f ? 'Started ' + this._dateText(f) : '', f !== u ? days + ' days' : ''].concat(this._whoText(o)).filter(Boolean);
       return '<div class="srow"><span class="sopen"><span class="sdays">' + esc(this._rangeText(f, u)) + '</span>'
-        + (f !== u ? '<span class="stimes">' + (f < today ? 'Started ' + esc(this._dateText(f)) + ' · ' : '') + days + ' days</span>' : '') + '</span>'
+        + (notes.length ? '<span class="stimes">' + esc(notes.join(' · ')) + '</span>' : '') + '</span>'
         + '<button class="add" data-redit="' + n + '">Edit</button></div>';
     }).join('') || '<div class="empty">No days off planned.</div>';
     return '<ha-card><div class="wrap">' + form
-      + (r ? '' : '<div class="panel list"><div class="lhead"><span class="caps">Planned days off</span><button class="add" data-radd="1">+ Add dates</button></div>' + rows + '</div>') + '</div></ha-card>';
+      + (r ? '' : '<div class="panel list"><div class="lhead"><span class="caps">Planned days off</span><button class="add" data-radd="1">+ Add dates</button></div>' + rows + '</div>') + '</div>' + this._renderDialog() + '</ha-card>';
   }
 
   _bindDaysOff() {
     const on = (sel, ev, fn) => this.shadowRoot.querySelectorAll(sel).forEach((el) => el.addEventListener(ev, fn));
     const close = () => { this._range = null; this._render(); };
-    on('[data-one]', 'click', async (e) => { const d = e.currentTarget.dataset.one; if (await this._saveDaysOff(this._daysOff().concat([[d, d]]))) close(); });
-    on('[data-radd]', 'click', () => { const d = addDays(isoOf(new Date()), 1); this._range = { from: d, until: d, old: null }; this._render(); });
-    on('[data-redit]', 'click', (e) => { const r = this._daysOff()[+e.currentTarget.dataset.redit]; if (r) { this._range = { from: r[0], until: r[1], old: r }; this._render(); } });
+    on('[data-dlg]', 'click', (e) => { const b = this._dialog && this._dialog.buttons[+e.currentTarget.dataset.dlg]; if (b) b.run(); });
+    on('[data-one]', 'click', (e) => { const d = e.currentTarget.dataset.one; this._bookDaysOff(d, d, this._daysOff(), close); });
+    on('[data-radd]', 'click', () => { const d = addDays(isoOf(new Date()), 1); this._range = { from: d, until: d, not: '', old: null }; this._render(); });
+    on('[data-redit]', 'click', (e) => { const r = this._daysOff()[+e.currentTarget.dataset.redit]; if (r) { this._range = { from: r[0], until: r[1], not: r[2], old: r }; this._render(); } });
+    on('[data-who]', 'click', (e) => { const o = e.currentTarget.dataset.who, r = this._range; r.not = r.not.includes(o) ? r.not.replace(o, '') : [...r.not, o].sort().join(''); this._render(); });
     on('[data-rf]', 'change', (e) => { if (!e.target.value) return; this._range.from = e.target.value; if (this._range.until < this._range.from) this._range.until = this._range.from; this._render(); });
     on('[data-ru]', 'change', (e) => { if (e.target.value) this._range.until = e.target.value; });
     on('[data-rcancel]', 'click', close);
     const others = () => { const o = this._range.old; return this._daysOff().filter((r) => !o || r[0] !== o[0] || r[1] !== o[1]); };
-    on('[data-rdel]', 'click', async () => { if (await this._saveDaysOff(others())) close(); });
+    const changed = () => {
+      const o = this._range.old;
+      if (!o || this._daysOff().some((r) => r[0] === o[0] && r[1] === o[1] && r[2] === o[2])) return false;
+      this._toast('This booking was changed somewhere else. Check the list and try again.');
+      close();
+      return true;
+    };
+    on('[data-rdel]', 'click', async () => { if (changed()) return; if (await this._saveDaysOff(others())) close(); });
     on('[data-rsave]', 'click', async () => {
+      if (changed()) return;
       const r = this._range;
       if (r.until < r.from) { this._toast('The last day is before the first day'); return; }
       if (r.until < isoOf(new Date())) { this._toast('Those dates have passed'); return; }
-      if (await this._saveDaysOff(others().concat([[r.from, r.until]]))) close();
+      await this._bookDaysOff(r.from, r.until, others(), close);
     });
   }
 
@@ -922,19 +1022,23 @@ class ScheduleWeekCard extends HTMLElement {
     const rows = this._items.map((i, n) => {
       const days = i._days || daysOf(i), blocks = i._blocks || this._blocksOf(i);
       const name = i._name !== undefined ? i._name : customName(i), label = name || this._describe(days);
-      const covered = i._enabled && this._plan(days, above).never;
+      const g = isGroup(days) ? days[0] : '', gone = g && !this._hass.states[g];
+      const never = this._plan(days, above).never || above.some((a) => isGroup(a) && ((this._group(a[0]) || {}).members || []).includes(g));
+      const warn = !i._enabled ? '' : gone ? 'Not used: these days no longer exist' : never ? 'Not used: the ones above cover its days'
+        : g && above.some((a) => a[0] === 'workday') ? 'Only used on days off. Move it above Workdays to use it every week.' : '';
       if (i._enabled) above.push(days);
       return '<div class="srow">'
         + (many ? '<span class="moves"><button class="mv" data-up="' + n + '" aria-label="Move ' + esc(label) + ' up"' + (n === 0 || this._busy ? ' disabled' : '') + '>' + UP + '</button>'
           + '<button class="mv dn" data-down="' + n + '" aria-label="Move ' + esc(label) + ' down"' + (n === this._items.length - 1 || this._busy ? ' disabled' : '') + '>' + UP + '</button></span>' : '')
         + '<button class="sopen" data-open="' + n + '"' + (this._busy ? ' disabled' : '') + '><span class="sdays">' + esc(label) + '</span><span class="stimes">' + (name ? esc(this._describe(days)) + ' · ' : '') + esc(this._summary(blocks)) + '</span>'
-        + (covered ? '<span class="stimes warn">Not used: the ones above cover its days</span>' : '') + '</button>'
+        + (warn ? '<span class="stimes warn">' + warn + '</span>' : '') + '</button>'
         + '<button class="tog' + (i._enabled ? ' on' : '') + '" data-tog="' + n + '" role="switch" aria-checked="' + (i._enabled ? 'true' : 'false') + '" aria-label="' + esc(label) + ' schedule"' + (this._busy ? ' disabled' : '') + '><span></span></button>'
         + '</div>';
     }).join('') || '<div class="empty">No schedules yet. Tap + Add.</div>';
     return '<ha-card><div class="wrap">'
       + (this._config.title ? '<div class="head"><div class="h1">' + esc(this._config.title) + '</div><div class="sub">' + esc(this._headerText()) + '</div></div>' : '<div class="sub">' + esc(this._headerText()) + '</div>')
       + (this._error ? '<div class="err">' + esc(this._error) + '</div>' : '')
+      + (this._stale && !this._busy ? '<div class="panel stale"><b>These schedules need an update</b><span>What is saved doesn\'t match this list, so a day could be missed.</span><button class="save" data-fix="1">Update</button></div>' : '')
       + '<div class="panel"><span class="ptitle">This week</span>' + week
       + '<div class="scale"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>'
       + '<div class="keys">' + keyLabels + '</div>' + hol + '</div>'
@@ -977,7 +1081,7 @@ class ScheduleWeekCard extends HTMLElement {
       + '<div style="flex:1;min-width:0"><div class="h1">' + esc(this._config.title || this._friendly()) + '</div><div class="sub">' + esc(ed.name || this._describe(ed.weekdays)) + ' <button class="link" data-rename="1">(rename)</button></div></div>'
       + '<button class="save small" data-save="1">Save</button></div>'
       + '<div class="panel"><span class="ptitle">Days</span>' + quick + '<div class="days">' + dayBtns + '</div>'
-      + '<span class="foot">' + (isGroup(ed.weekdays) ? 'Follows the days set for ' + esc(this._describe(ed.weekdays)) + '. Bank holidays and days off are left out.' : 'If another schedule has the same day, the one higher in the list is used.') + '</span></div>'
+      + '<span class="foot">' + (isGroup(ed.weekdays) ? 'Follows the days set for ' + esc(this._describe(ed.weekdays)) + (((g) => g && (g.person || g.members.length))(this._group(ed.weekdays[0])) ? '. Bank holidays are left out, and so are days they have off. Keep it above Workdays and Weekends.' : '. Bank holidays and days off are left out.') : 'If another schedule has the same day, the one higher in the list is used.') + '</span></div>'
       + '<div class="panel"><span class="ptitle">Day plan · tap a block, drag the edges</span>'
       + '<div class="plan"><div class="segs">' + segs + '</div>' + handles + '</div>'
       + '<div class="scale abs"><span style="left:0">00</span><span style="left:25%">06</span><span style="left:50%">12</span><span style="left:75%">18</span><span style="right:0">24</span></div>'
@@ -995,6 +1099,7 @@ class ScheduleWeekCard extends HTMLElement {
     on('[data-tog]', 'click', (e) => this._toggle(this._items[+e.currentTarget.dataset.tog]));
     on('[data-up]', 'click', (e) => this._move(+e.currentTarget.dataset.up, -1));
     on('[data-down]', 'click', (e) => this._move(+e.currentTarget.dataset.down, 1));
+    on('[data-fix]', 'click', () => this._work(() => this._sync(), 'Update failed'));
     on('[data-add]', 'click', () => this._openEdit(null));
     on('[data-copyfrom]', 'click', () => this._openCopy());
     on('[data-dlg]', 'click', (e) => { const b = this._dialog && this._dialog.buttons[+e.currentTarget.dataset.dlg]; if (b) b.run(); });
@@ -1140,12 +1245,16 @@ button:disabled{cursor:default;opacity:.45}
 .days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;margin-top:4px}
 .chip,.day{min-height:40px;border:1px solid var(--divider-color,#D5D9DE);border-radius:22px;background:var(--card-background-color,#fff);color:var(--primary-text-color,#1F2328);font-size:13px;font-weight:600;padding:0 6px}
 .day{height:44px;padding:0}
+.stale{border:1px solid var(--warning-color,#E0A030)}
+.stale span{font-size:13px;line-height:1.4}
 .big{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:54px;padding:0 20px;border:0;border-radius:27px;font:inherit;font-size:15px;background:var(--card-background-color,#fff);color:var(--primary-text-color,#1F2328)}
 .big span{font-size:13px;opacity:.75}
 .panel>.big{border:1px solid var(--divider-color,#D5D9DE);margin-top:8px}
 .big:disabled{opacity:.45}
 .or{margin-top:14px}
 .drow{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:14px;min-height:48px}
+.who{width:100%;background:none;border:0;padding:0;font:inherit;font-size:15px;color:inherit;text-align:left}
+.who .tog{pointer-events:none}
 .drow input{font:inherit;font-size:16px;padding:9px 12px;border:1px solid var(--divider-color,#D5D9DE);border-radius:14px;background:transparent;color:inherit;color-scheme:light dark}
 .panel>.save,.panel>.del,.panel>.ghost{width:100%;min-height:46px;flex:none;margin-top:6px}
 .moves{display:flex;flex-direction:column;margin:4px 6px 4px -8px;flex:none}
