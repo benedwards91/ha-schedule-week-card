@@ -6,7 +6,7 @@
  *
  * Plain web component, no outside libraries.
  */
-const SWC_VERSION = '0.4.1';
+const SWC_VERSION = '0.4.2';
 
 const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
 const DAY_SHORT = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
@@ -199,7 +199,7 @@ class ScheduleWeekCard extends HTMLElement {
     }
     // Reload when any of this tag's schedules change state or appear/disappear.
     const ents = this._scheduleEntities();
-    const sig = ents.map((e) => e + '=' + (hass.states[e] && hass.states[e].state) + '@' + (hass.states[e] && hass.states[e].last_updated)).join('|')
+    const sig = isoOf(new Date()) + '#' + ents.map((e) => e + '=' + (hass.states[e] && hass.states[e].state) + '@' + (hass.states[e] && hass.states[e].last_updated)).join('|')
       + '#' + (hass.states[this._config.entity] && hass.states[this._config.entity].state)
       + '#' + (hass.states[WORKDAY] && hass.states[WORKDAY].last_updated)
       + '#' + this._groups().map((g) => g.id + hass.states[g.id].last_updated).join();
@@ -341,7 +341,7 @@ class ScheduleWeekCard extends HTMLElement {
   }
 
   async _loadHolidays() {
-    // Ask the Workday integration about each day this week (optional).
+    // Ask the Workday integration about each of the seven days (optional).
     const ent = this._workdayEntity();
     if (!this._hass.states[ent]) return;
     const days = this._weekDates();
@@ -356,14 +356,16 @@ class ScheduleWeekCard extends HTMLElement {
     }
   }
 
+  /* Today and the six days after it, in Monday to Sunday order: a weekday that has
+     already been this week gets next week's date. */
   _weekDates() {
     const now = new Date();
     const dow = (now.getDay() + 6) % 7; // Mon = 0
     const out = [];
     for (let i = 0; i < 7; i++) {
-      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - dow + i);
+      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - dow + i + (i < dow ? 7 : 0));
       const iso = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
-      out.push({ idx: i, iso, today: i === dow });
+      out.push({ idx: i, iso, date: d.getDate(), today: i === dow });
     }
     return out;
   }
@@ -1013,7 +1015,7 @@ class ScheduleWeekCard extends HTMLElement {
     const week = days.map((d) => {
       const it = this._itemFor(d);
       const blocks = it ? this._blocksOf(it) : [{ from: 0, to: 1440, state: this._defaultState }];
-      return '<div class="wrow"><span class="wday' + (d.today ? ' tday' : '') + '">' + DAY_ABBR[d.idx] + (d.idx < 5 && this._isHoliday(d) ? '*' : '') + '</span>'
+      return '<div class="wrow"><span class="wday' + (d.today ? ' tday' : '') + '">' + DAY_ABBR[d.idx] + ' <small>' + d.date + '</small>' + (d.idx < 5 && this._isHoliday(d) ? '*' : '') + '</span>'
         + this._bar(blocks, { cls: d.today ? 'tbar' : '' }) + '</div>';
     }).join('');
     const hol = days.some((d) => d.idx < 5 && this._isHoliday(d)) ? '<span class="foot">* bank holiday or day off: uses the weekend plan</span>' : '';
@@ -1039,7 +1041,7 @@ class ScheduleWeekCard extends HTMLElement {
       + (this._config.title ? '<div class="head"><div class="h1">' + esc(this._config.title) + '</div><div class="sub">' + esc(this._headerText()) + '</div></div>' : '<div class="sub">' + esc(this._headerText()) + '</div>')
       + (this._error ? '<div class="err">' + esc(this._error) + '</div>' : '')
       + (this._stale && !this._busy ? '<div class="panel stale"><b>These schedules need an update</b><span>What is saved doesn\'t match this list, so a day could be missed.</span><button class="save" data-fix="1">Update</button></div>' : '')
-      + '<div class="panel"><span class="ptitle">This week</span>' + week
+      + '<div class="panel"><span class="ptitle">Next 7 days</span>' + week
       + '<div class="scale"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>'
       + '<div class="keys">' + keyLabels + '</div>' + hol + '</div>'
       + '<div class="panel list"><div class="lhead"><span class="caps">Schedules</span>'
@@ -1216,14 +1218,15 @@ ha-card{background:var(--swc-sheet,transparent);border:0;box-shadow:none;border-
 .panel{background:var(--swc-panel,color-mix(in srgb,var(--primary-text-color,#1F2328) 7%,transparent));border-radius:18px;padding:14px 16px;display:flex;flex-direction:column;gap:6px}
 .ptitle{font-size:14px;font-weight:600;margin-bottom:4px}
 .wrow{display:flex;align-items:center;gap:10px}
-.wday{width:34px;font-size:12px;font-weight:500;color:var(--secondary-text-color,#5B6270)}
+.wday small{font-size:8px}
+.wday{width:42px;flex:none;white-space:nowrap;font-size:12px;font-weight:500;color:var(--secondary-text-color,#5B6270)}
 .wday.tday{font-weight:700;color:var(--primary-text-color,#1F2328)}
 .bar{position:relative;flex:1;display:flex;height:18px;border-radius:5px;overflow:hidden}
 .bar.tbar{outline:2px solid var(--primary-text-color,#1F2328);outline-offset:1px;overflow:visible}
 .bar.tbar>div:first-child{border-radius:5px 0 0 5px}.bar.tbar>div:last-child{border-radius:0 5px 5px 0}
 .bar.thin{flex:none;height:8px;border-radius:4px;overflow:visible}
 .now{position:absolute;top:-3px;bottom:-3px;width:2px;margin-left:-1px;background:var(--primary-text-color,#1F2328);border-radius:1px}
-.scale{display:flex;justify-content:space-between;font-size:11px;padding-left:44px;margin-top:2px}
+.scale{display:flex;justify-content:space-between;font-size:11px;padding-left:52px;margin-top:2px}
 .scale.abs{position:relative;height:14px;padding:0}
 .scale.abs span{position:absolute}
 .keys{display:flex;gap:14px;font-size:12px;margin-top:4px}
